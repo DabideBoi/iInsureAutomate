@@ -1,4 +1,5 @@
-import { COMMON, DETAILS, HEADER } from '../../src/selectors';
+import { COC_GRID, COC_MODULE as CM, COMMON, DETAILS, HEADER } from '../../src/selectors';
+import { polDigits, type CocFilter } from './verify';
 import type { AgentInput, DateInput, HeaderInput, RiskInput } from '../../src/flows';
 
 type Field = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
@@ -6,8 +7,8 @@ type Field = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel);
 
-export function must<T extends HTMLElement = HTMLElement>(sel: string): T {
-  const el = $<T>(sel);
+export function must<T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document): T {
+  const el = root.querySelector<T>(sel);
   if (!el) throw new Error(`Element not found: ${sel}`);
   return el;
 }
@@ -143,4 +144,80 @@ export async function fillRisk(r: RiskInput) {
   setValue(DETAILS.chassisNumber, r.chassisNumber);
   setValue(DETAILS.mvNumber, r.mvFileNumber);
   await waitIdle();
+}
+
+/** Briefly outlines what the extension is touching (2 px, 400 ms). */
+export function flash(el: HTMLElement | null) {
+  if (!el) return;
+  const old = el.style.outline;
+  el.style.outline = '2px solid #0b5cad';
+  setTimeout(() => { el.style.outline = old; }, 400);
+}
+
+// ---- COC Module (/iWrite/generateCsv): verify + print. Read-only except submitPrintDialog(). ----
+
+export interface GridRow { branch: string; prod: string; polno: string; loc: string; risk: string; cocNo: string; authNo: string; plate: string; tr: HTMLElement }
+
+/** Reads the result grid. Empty array for "Nothing found". */
+export function parseCocGrid(): GridRow[] {
+  return [...document.querySelectorAll<HTMLElement>(CM.gridRows)]
+    .filter((tr) => !tr.matches(CM.noData))
+    .map((tr) => {
+      const c = [...tr.querySelectorAll('td')].map((td) => norm(td.textContent));
+      return { branch: c[COC_GRID.branch], prod: c[COC_GRID.prod], polno: c[COC_GRID.polno], loc: c[COC_GRID.loc], risk: c[COC_GRID.risk], cocNo: c[COC_GRID.cocNo], authNo: c[COC_GRID.authNo], plate: c[COC_GRID.plate], tr };
+    });
+}
+
+/** Policy Number search; resolves once the AJAX result (rows or "nothing found") is in the grid. Read-only. */
+export async function searchCoc(polno: string, filter: CocFilter): Promise<GridRow[]> {
+  flash($(CM.field));
+  await selectValue(CM.field, 'polno');
+  flash($(CM.filter));
+  await selectValue(CM.filter, filter);
+  await waitFor(() => !must<HTMLInputElement>(CM.value).disabled || null, 'search box to enable');
+  flash($(CM.value));
+  setValue(CM.value, polDigits(polno));
+  const previous = $(CM.results)?.firstElementChild; // the AJAX result replaces this node; never read the old grid as the new answer
+  must(CM.submit).click();
+  await waitIdle();
+  await waitFor(
+    () => (must<HTMLInputElement>(CM.filterUsed).value === filter && $(CM.results)?.firstElementChild !== previous && ($(CM.noData) || $(CM.rowCheckbox))) || null,
+    'COC search result',
+  );
+  const rows = parseCocGrid();
+  rows.forEach((r) => flash(r.tr));
+  return rows;
+}
+
+/** Ticks only this row, opens "Notice Print Option". Prints nothing. */
+export async function openPrintDialog(row: GridRow) {
+  document.querySelectorAll<HTMLInputElement>(`${CM.rowCheckbox}:checked`).forEach((cb) => cb.click());
+  const cb = must<HTMLInputElement>(CM.rowCheckbox, row.tr);
+  flash(cb);
+  cb.click(); // native click: its handler fills #policyNumberId
+  await waitFor(() => must<HTMLInputElement>(CM.policyNumberId).value || null, 'policy key (#policyNumberId)');
+  must(CM.printCoc).click();
+  await waitFor(() => visible($(CM.printDialog)), 'Notice Print Option dialog');
+}
+
+export function setPrintOptions(o: { letterhead: 'N' | 'Y'; blankDates: 'N' | 'Y' }) {
+  flash($(CM.letterhead));
+  setValue(CM.letterhead, o.letterhead);
+  flash($(CM.blankDates));
+  setValue(CM.blankDates, o.blankDates);
+}
+
+const dialogButton = (text: string) =>
+  [...(must(CM.printDialog).closest('.ui-dialog')?.querySelectorAll<HTMLElement>('button') ?? [])].find((b) => norm(b.textContent) === text);
+
+/** PRINTS (POST /iWrite/printCoc, new tab). Caller must write the `printing` marker first and have Dabs's approval. */
+export function submitPrintDialog() {
+  const btn = dialogButton('Submit');
+  if (!btn) throw new Error('Print dialog Submit button not found');
+  document.documentElement.dataset.cocAutoConfirm = '1';
+  try { btn.click(); } finally { delete document.documentElement.dataset.cocAutoConfirm; } // the page never reloads, so it would stay on
+}
+
+export function cancelPrintDialog() {
+  (dialogButton('Cancel') ?? must(CM.printDialog).closest('.ui-dialog')?.querySelector<HTMLElement>('.ui-dialog-titlebar-close'))?.click();
 }

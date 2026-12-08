@@ -4,7 +4,7 @@ import { cpSync, mkdirSync, rmSync } from 'node:fs';
 rmSync('dist', { recursive: true, force: true });
 mkdirSync('dist', { recursive: true });
 await build({
-  entryPoints: ['src/content.ts', 'src/page-hook.ts'],
+  entryPoints: ['src/content.ts', 'src/page-hook.ts', 'src/background.ts'],
   outdir: 'dist',
   bundle: true,
   format: 'iife', // content scripts are classic scripts, not modules

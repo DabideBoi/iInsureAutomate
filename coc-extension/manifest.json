@@ -5,18 +5,39 @@
   "description": "Upload an Excel file on the iWrite COC page to create COC policies.",
   "content_scripts": [
     {
-      "matches": ["http://172.16.29.243/iWrite/*"],
-      "js": ["page-hook.js"],
+      "matches": [
+        "http://172.16.29.243/iWrite/*"
+      ],
+      "js": [
+        "page-hook.js"
+      ],
       "run_at": "document_start",
       "world": "MAIN"
     },
     {
-      "matches": ["http://172.16.29.243/iWrite/*"],
-      "js": ["content.js"],
+      "matches": [
+        "http://172.16.29.243/iWrite/*"
+      ],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_idle"
     }
   ],
   "web_accessible_resources": [
-    { "resources": ["coc-template.xlsx"], "matches": ["http://172.16.29.243/*"] }
+    {
+      "resources": [
+        "coc-template.xlsx"
+      ],
+      "matches": [
+        "http://172.16.29.243/*"
+      ]
+    }
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "permissions": [
+    "downloads"
   ]
 }

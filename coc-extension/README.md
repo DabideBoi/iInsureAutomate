@@ -13,7 +13,21 @@ No password is stored or typed by the extension.
 3. Click it, **Download the template**, fill in **one row per policy** (one vehicle each), and save as `.xlsx`.
 4. Choose the file. Any problem is listed by Excel row number and **blocks the run**. Fix the file and choose it again.
 5. Click **Run** and confirm. Keep the tab open and do not click on the page until it says *Finished*.
-6. Download the results CSV (policy no., COC no., status) before you close the panel.
+6. Download the results CSV (policy no., COC no., status, verify, print, file) before you close the panel.
+
+### Verify and print COC (optional, after posting)
+
+Tick **Post** and the section **After posting** appears (on by default). After the last policy is posted the
+extension, in the same tab: opens **COC Module**, searches each posted policy (Policy Number, W/ AUTHENTICATION
+because every row has an Auth No), checks the Auth No and COC No match the Excel file, and prints the COC
+with the **Letterhead** and **blank Inception/Expiry** options you chose before the run. Only rows that
+verify are printed; mismatches and not-found rows are reported, never printed.
+
+- Files are saved **straight to your Downloads folder**, named `COC_<cocNo>_<branch>-<prod>-<policyNo>.pdf`.
+  A run of 2 or more policies goes into one subfolder, e.g. `BulkPrinting_12092026-0342PM`.
+- No print tab opens, and Chrome/Edge's **"Ask where to save each file"** setting is bypassed for these files.
+- A print that fails is marked in the results and the run continues with the next policy. Nothing is printed twice.
+- If a run stops on an error, already-posted rows are **not** verified or printed.
 
 If a row fails, the run **stops** there. The message shows the row and, if the policy was already saved,
 its policy number: that policy is saved but not posted and must be cleaned up by hand. Nothing is retried.
@@ -61,7 +75,7 @@ ID comes from the signing key, so keep the key. **Not verified:** whether IT all
 npm install
 npm run build        # -> dist/ (load this unpacked)
 npm run typecheck
-npm test             # Excel parsing/validation unit tests
+npm test             # Excel parsing + verify/folder/file-name unit tests
 npm run template     # regenerate template/coc-template.xlsx
 npm run pack         # -> coc-extension.zip
 npm run e2e          # live run through the real site, Post OFF (saves 2 real policies); needs ../.env
@@ -74,4 +88,11 @@ EXT_POST=true npm run e2e   # POSTS 2 policies. Only with the developer's go-ahe
 - `src/page-hook.ts` runs in the page's own JS world to count in-flight AJAX requests.
 - e2e logs in with a normal browser and copies the session cookies into the extension's browser: the iInsure
   menu click does nothing in a persistent browser context (observed, cause unknown).
-- Out of scope: several vehicles per policy, sub-agent, Print COC, Firefox.
+- `src/verify.ts` is the pure verify/folder/file-name logic (unit tested); `src/background.ts` is the service worker that
+  saves the PDF (`downloads` permission only). `src/page-hook.ts` also captures the print: while the extension has armed
+  a print it sends the `#printCocForm` POST itself (one request) and checks the response is a `%PDF`.
+- `e2e/verify-print-only.spec.ts` verifies and prints **already-posted** policies from `e2e/policies.local.json`
+  (gitignored; create it with `npx tsx scripts/lookup-policies.ts <polno> <polno>`). MOCKED tests answer
+  `/iWrite/printCoc` with a fake PDF; REAL tests need `PRINT_E2E=true` and **print real COCs: only with the developer's go-ahead**.
+  `DISCOVERY_PRINT` / `PRINT_E2E` specs print; the others never do.
+- Out of scope: several vehicles per policy, sub-agent, Cancel/Spoil COC, Firefox.

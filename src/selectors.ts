@@ -93,3 +93,29 @@ export const COMMON = {
   validationBanner: 'ul.validation li', // red banner, e.g. "Authentication Number must be 12 characters"
   validationText: /^Please (enter|select) /,
 } as const;
+
+// COC Module (/iWrite/generateCsv). Search is AJAX (POST /iWrite/searchCoc); the page never reloads.
+// Never use cancelCoc, spoilCoc or uploadAuth: out of scope (docs/PLAN_VERIFY_PRINT.md section 1).
+export const COC_MODULE = {
+  url: '/iWrite/generateCsv',
+  menu: 'a[href="/iWrite/generateCsv"]',
+  field: '#fieldToSearch', // value 'polno' = Policy Number
+  filter: '#fieldFilter', // 'WO' W/O AUTHENTICATION, 'WA' W/ AUTHENTICATION
+  value: '#searchValue', // disabled until field and filter are both set
+  submit: '#iwr009_1_l',
+  filterUsed: '#frmItems_buttontag', // hidden: WA/WO of the last search
+  results: '#cocListResult',
+  gridRows: '#cocListResult table#list tbody tr',
+  noData: 'tr.nodata',
+  rowCheckbox: 'input.policyClassId[name=objectId]',
+  selectAll: '#selector',
+  policyNumberId: '#policyNumberId', // hidden, filled by the row checkbox handler
+  printCoc: '#printCocId',
+  printDialog: '#printNoticeDialog',
+  letterhead: '#letterheadValidation', // 'N' w/o Letter Head, 'Y' w/ Letter Head
+  blankDates: '#dateValidation', // 'N' No, 'Y' Yes
+  printForm: '#printCocForm', // POST /iWrite/printCoc, target=_blank
+} as const;
+
+// Grid cell positions in a COC Module result row.
+export const COC_GRID = { checkbox: 0, branch: 1, prod: 2, polno: 3, loc: 4, risk: 5, cocNo: 6, authNo: 7, plate: 8 } as const;

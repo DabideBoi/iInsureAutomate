@@ -4,3 +4,4 @@ dist/
 test-results/
 *.crx
 *.pem
+*.local.json

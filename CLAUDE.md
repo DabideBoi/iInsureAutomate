@@ -7,6 +7,11 @@
 posts COC policies from an uploaded Excel file. Plan: `docs/EXTENSION_PLAN.md` (phases 0–7).
 The Playwright project at the repo root stays as the reference and live-test harness.
 
+**Verify + Print track (approved 2026-12-09):** after a posted run, the extension verifies each
+policy in COC Module and prints/downloads its COC. Plan: `docs/PLAN_VERIFY_PRINT.md` (phases 0–8).
+**Never print (submit the Notice Print Option dialog) until Dabs approves that run**; test up to
+the dialog and Cancel. Never click Cancel COC, Spoil COC or Upload Authentication File.
+
 ## Project summary
 
 Automate **posting a COC (Certificate of Cover) policy** in Standard Insurance's **iWrite**

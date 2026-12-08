@@ -1,6 +1,6 @@
 # COC Bulk Poster: Technical Specification
 
-Version 0.1.0 · 2026-12-04 · Status: built; Post step not yet run live (see section 12).
+Version 0.2.0 · 2026-12-09 · Status: built; Post step not yet run live; verify + print added (section 13).
 
 ## 1. Purpose and scope
 
@@ -11,7 +11,7 @@ driving the same forms a person would use, inside the browser session the user i
 **In scope:** Excel parsing and validation, form filling, step sequencing across full-page reloads,
 optional Post, results report (CSV).
 
-**Out of scope:** several vehicles per policy, sub-agent, Print COC, Firefox, any server component,
+**Out of scope:** several vehicles per policy, sub-agent, Cancel/Spoil COC, Firefox, any server component,
 credential handling (the extension never sees a password).
 
 **Target system** (internal network only): `http://172.16.29.243`, apps `/iInsure` (login) and `/iWrite`
@@ -41,8 +41,8 @@ manifest.json
      └─ dom.ts       setValue / selectBy* / waitFor / waitIdle / fillHeader / fillRisk
 ```
 
-- **Manifest:** `matches` is `http://172.16.29.243/iWrite/*` only. No `permissions`, no
-  `host_permissions`, no background service worker. `coc-template.xlsx` is a web-accessible resource so the
+- **Manifest:** `matches` is `http://172.16.29.243/iWrite/*` only. One permission, `downloads`, and a background
+  service worker (`background.js`, section 13); no `host_permissions`. `coc-template.xlsx` is a web-accessible resource so the
   modal can link to it.
 - **Two worlds.** A content script cannot see the page's XHR, so `page-hook.ts` runs in the page's own world
   and publishes state through attributes on `<html>`: `data-coc-xhr` (in-flight count) and
@@ -167,8 +167,9 @@ matching `/^Please (enter|select) /`) stop the run.
 
 ## 9. Security and privacy
 
-- No credentials: the user's existing session is used. The extension has no `permissions` and no background
-  worker, and it makes no network requests of its own; it only operates the page.
+- No credentials: the user's existing session is used. The only permission is `downloads` (the background worker saves
+  PDFs). The extension makes no network requests of its own except the one print POST the page would send anyway
+  (section 13); it otherwise only operates the page.
 - The script runs only on `http://172.16.29.243/iWrite/*` (plain HTTP on an internal network, as the site is).
 - Uploaded data stays in the tab (`sessionStorage`) and is removed on **Close and clear** or when the tab closes.
   The results CSV is written only when the user clicks download.
@@ -222,3 +223,38 @@ finished with both policies saved (100470981, 100470982). The Excel reader works
   the error message gives the policy number.
 - Numeric cells over 15 digits lose precision inside Excel; users must format such values as text.
 - Selectors depend on the current iWrite markup; a site change shows up as "Element not found" and stops the run.
+
+## 13. Verify + print (added 2026-12-09; plan `docs/PLAN_VERIFY_PRINT.md`)
+
+**Flow.** `nextRow()` after the last row: if Post and print are on and at least one row is `posted`, it sets
+`step = 'coc-module'`, `v = 0`, creates `printFolder` (2+ rows only) and navigates to `/iWrite/generateCsv`. That page is
+AJAX-only, so `verifyPhase()` (steps.ts) loops over `results` on one page load, with no reload between rows. For each posted row:
+`coc-search` (verify.ts `verifyRow`: `WA` if the row has an authNo else `WO`; other filter and one 2 s retry before
+`not found`; only `verified` rows are printed) then `coc-print`. Rows not posted: `verify = 'skipped – not posted'`.
+
+**State.** `Step` adds `coc-module | coc-search | coc-print`. `RunState` adds `print {enabled, letterhead, blankDates}`,
+`printFolder`, `v`. `Result` adds `verify`, `print` (`printing | saved | failed: … | skipped`), `file`. CSV has the three columns.
+`fail()` in the `coc-*` steps does not append a result for "row N+1".
+
+**Safety.** `print = 'printing'` is saved **before** Submit; a reload finding it marks the row `failed: interrupted` and never prints
+it again. Search is read-only, so a reload resumes at `v`. A print failure marks the row and the run continues (a print changed
+nothing visible in COC Module, discovery 2026-12-09). The 60 s watchdog is not used here (the page does not reload). Stop is checked
+every row. An unexpected path stops the run. `content.ts` does nothing on `/iWrite/printCoc`.
+
+**Print path (Approach B).** The print POST returns the PDF only to that request: a GET of the tab URL returns Chrome's PDF-viewer
+HTML (Approach A failed 2026-12-09). So: content script sets `<html data-coc-print-arm="1">`, clicks the dialog's Submit (with
+`data-coc-auto-confirm` set and cleared around the click); `page-hook.ts` (MAIN world) replaces the submit of `#printCocForm`
+with one `fetch` POST of the same fields, requires HTTP 200 and a `%PDF` body, and posts a `data:application/pdf` URL back with
+`window.postMessage`. The content script sends `{type:'print-save', url, folder?, fileName}` to `background.ts`, which calls
+`chrome.downloads.download({filename: 'folder/fileName', saveAs: false, conflictAction: 'uniquify'})` and polls until complete.
+Without the arm (a user's own print) the page behaves as before. File name `COC_<cocNo>_<branch>-<prod>-<polno>.pdf`; folder
+`BulkPrinting_MMDDYYYY-hhmmAM|PM` (local time, 12-hour). Paths are relative to the Downloads folder.
+
+**Verified:** live search (WA 1 row, WO none), dialog open/cancel, one real print through the page returning a valid PDF
+(66 KB), mocked end-to-end runs for 1 and 2 policies observing the real file names and the real `BulkPrinting_…` subfolder
+(Chromium with its download folder pointed at a scratch directory), 17 unit tests.
+
+**Not verified:** the real 2-policy batch print through the extension (a real print was denied by the permission classifier in
+this session; the mocked variant passes); Edge; Chrome with a user-set "Ask where to save" (should be bypassed by
+`saveAs:false`); policies with several vehicles (out of scope); MV3 worker eviction during very long runs (each save is one
+message, so the worker is woken by it).

@@ -52,10 +52,28 @@ export function mountModal() {
       ${fileName ? `<p>${esc(fileName)}: ${rows.length} valid row(s), ${errors.length} error(s)</p>` : ''}
       ${bad ? `<table><tr><th>Row</th><th>Problem</th></tr>${errors.map((e) => `<tr><td>${e.row}</td><td class="err">${esc(e.message)}</td></tr>`).join('')}</table>` : preview}
       <label><input type="checkbox" id="post"> Also <b>Post</b> each policy (final)</label>
+      <div id="after" style="display:none;margin:8px 0 0 22px">
+        <label><input type="checkbox" id="vp" checked> <b>Verify and print COC</b> after posting</label>
+        <div id="vpopts" style="margin:4px 0 0 22px">
+          <div>Print COC: <label><input type="radio" name="lh" value="N" checked> w/o Letter Head</label> <label><input type="radio" name="lh" value="Y"> w/ Letter Head</label></div>
+          <div>Leave Inception and Expiry dates blank (COC-LTO copy): <label><input type="radio" name="bd" value="N" checked> No</label> <label><input type="radio" name="bd" value="Y"> Yes</label></div>
+          <div style="color:#555">Files are saved to your Downloads folder. A batch goes into <code>BulkPrinting_&lt;date-time&gt;</code>.</div>
+        </div>
+      </div>
       <div class="row"><button class="primary" id="run" ${rows.length && !bad ? '' : 'disabled'}>Run</button><button id="close">Close</button></div>`;
   }
 
   function progressView(s: NonNullable<ReturnType<typeof loadState>>) {
+    if (s.step.startsWith('coc-')) {
+      const n = s.results.length, r = s.results[s.v];
+      const now = !r ? '' : r.print === 'printing' ? 'Printing…' : r.verify ? (r.verify === 'verified' ? 'Verified' : r.verify)
+        : `Searching (${s.rows[r.row - 1]?.risk.authNo ? 'W/ Auth' : 'W/O Auth'})`;
+      return `<h2>Verifying and printing: ${Math.min(s.v + 1, n)} of ${n}</h2>
+        <progress max="${n}" value="${s.v}" style="width:100%"></progress>
+        <p>${esc(now)}${r ? ` — policy ${esc(r.polno)}` : ''}. Keep this tab open and do not click anything on the page.</p>
+        ${resultsTable(s.results)}
+        <div class="row"><button class="danger" id="stop">Stop after this step</button></div>`;
+    }
     return `<h2>Running: row ${s.i + 1} of ${s.rows.length}</h2>
       <p>Step: ${esc(s.step)}${s.polno ? `, policy ${esc(s.polno)}` : ''}. Keep this tab open and do not click anything on the page.</p>
       ${resultsTable(s.results)}
@@ -64,15 +82,18 @@ export function mountModal() {
 
   const resultsTable = (res: NonNullable<ReturnType<typeof loadState>>['results']) =>
     res.length
-      ? `<table><tr><th>Row</th><th>Policy no.</th><th>COC no.</th><th>Status</th><th>Note</th></tr>${res
-          .map((r) => `<tr><td>${r.row}</td><td>${esc(r.polno)}</td><td>${esc(r.cocNo)}</td><td class="${r.status === 'failed' ? 'err' : 'ok'}">${r.status}</td><td>${esc(r.note)}</td></tr>`)
+      ? `<table><tr><th>Row</th><th>Policy no.</th><th>COC no.</th><th>Status</th><th>Note</th><th>Verify</th><th>Print</th><th>File</th></tr>${res
+          .map((r) => `<tr><td>${r.row}</td><td>${esc(r.polno)}</td><td>${esc(r.cocNo)}</td><td class="${r.status === 'failed' ? 'err' : 'ok'}">${r.status}</td><td>${esc(r.note)}</td><td>${esc(r.verify)}</td><td>${esc(r.print)}</td><td>${esc(r.file)}</td></tr>`)
           .join('')}</table>`
       : '';
 
   function endView(s: NonNullable<ReturnType<typeof loadState>>) {
     const head = s.status === 'done' ? `<h2 class="ok">Finished: ${s.results.length} of ${s.rows.length} row(s)</h2>`
       : `<h2 class="err">${s.status === 'stopped' ? 'Stopped' : 'Stopped with an error'}</h2><p class="err">${esc(s.error ?? 'Stopped by the user.')}</p>`;
-    return `${head}${resultsTable(s.results)}<div class="row"><button id="csv">Download results (CSV)</button><button class="primary" id="clear">Close and clear</button></div>`;
+    const n = (f: (r: (typeof s.results)[number]) => boolean) => s.results.filter(f).length;
+    const summary = s.print.enabled
+      ? `<p>Posted ${n((r) => r.status === 'posted')} • Verified ${n((r) => r.verify === 'verified')} • Printed ${n((r) => r.print === 'saved')} • Not found ${n((r) => r.verify === 'not found')}</p>` : '';
+    return `${head}${summary}${resultsTable(s.results)}<div class="row"><button id="csv">Download results (CSV)</button><button class="primary" id="clear">Close and clear</button></div>`;
   }
 
   function draw() {
@@ -103,13 +124,21 @@ export function mountModal() {
       lastDraw = '';
       draw();
     });
+    const syncAfter = () => {
+      q('after')!.style.display = q<HTMLInputElement>('post')!.checked ? '' : 'none';
+      q('vpopts')!.style.display = q<HTMLInputElement>('vp')!.checked ? '' : 'none';
+    };
+    q('post')?.addEventListener('change', syncAfter);
+    q('vp')?.addEventListener('change', syncAfter);
     q('run')?.addEventListener('click', () => {
       const post = !!q<HTMLInputElement>('post')?.checked;
+      const radio = (name: string) => (root.querySelector(`input[name=${name}]:checked`) as HTMLInputElement).value as 'N' | 'Y';
+      const print = { enabled: post && !!q<HTMLInputElement>('vp')?.checked, letterhead: radio('lh'), blankDates: radio('bd') };
       const ok = post
-        ? confirm(`POST ${rows.length} policy(ies)?\n\nPosting is FINAL and cannot be undone.`)
+        ? confirm(`POST ${rows.length} policy(ies)?${print.enabled ? '\n\nThen each COC is verified and printed to your Downloads folder.' : ''}\n\nPosting is FINAL and cannot be undone.`)
         : confirm(`Create ${rows.length} policy(ies)? Each one is saved in iWrite (not posted).`);
       if (!ok) return;
-      saveState(newRun(rows, post));
+      saveState(newRun(rows, post, print));
       lastDraw = '';
       draw();
       void advance();
