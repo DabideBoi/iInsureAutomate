@@ -1,0 +1,21 @@
+{
+  "name": "coc-automation",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "post-coc": "playwright test",
+    "post-coc:headed": "playwright test --headed",
+    "report": "playwright show-report",
+    "typecheck": "tsc --noEmit"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@types/node": "^26.6.11",
+    "dotenv": "^18.0.10",
+    "typescript": "^5.9.3"
+  },
+  "private": true
+}

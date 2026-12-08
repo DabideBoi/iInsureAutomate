@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "COC Bulk Poster",
+  "version": "0.1.0",
+  "description": "Upload an Excel file on the iWrite COC page to create COC policies.",
+  "content_scripts": [
+    {
+      "matches": ["http://172.16.29.243/iWrite/*"],
+      "js": ["page-hook.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["http://172.16.29.243/iWrite/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    { "resources": ["coc-template.xlsx"], "matches": ["http://172.16.29.243/*"] }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "header": {
+    "branch": "AL", "prod": "PTP", "paymentPlan": "O",
+    "inception": null, "expiry": null, "masterClient": null,
+    "assuredName1": "DABS TEST", "assuredName2": "",
+    "address1": "Add1", "address2": "Add2",
+    "province": "Abra", "postal": "Abra-BANGUED",
+    "contactType": "H", "contactNumber": "09121231234", "email": "",
+    "agent": { "branch": "AL", "search": "FLORES", "code": "10000141" }
+  },
+  "risk": {
+    "coverType": "07", "manualCocNo": null, "authNo": "<unique:12>",
+    "assignee1": null, "assignee2": "",
+    "plateNumber": "<unique>", "manufacturer": "TOYOTA", "makeModel": "TOYOTA ALTIS",
+    "engineCapacity": "L", "bodyType": "150", "color": "RED",
+    "yearModel": "2023", "seats": "5", "engineNumber": "<unique>",
+    "vehicleType": "1", "chassisNumber": "<unique>", "mvFileNumber": "<unique>"
+  }
+}
