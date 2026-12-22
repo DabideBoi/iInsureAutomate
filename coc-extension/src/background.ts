@@ -29,12 +29,19 @@ chrome.runtime.onMessage.addListener((m, _sender, send) => {
   return true; // answer asynchronously
 });
 
+// Unthrottled sleep for content scripts in background tabs (dom.ts sleep).
+chrome.runtime.onMessage.addListener((m, _sender, send) => {
+  if (m?.type !== 'sleep') return;
+  setTimeout(() => send(true), Number(m.ms) || 0);
+  return true;
+});
+
 // ---- Parallel-run coordinator (docs/PLAN_PARALLEL.md). State lives in storage.session: the worker can be killed between messages.
 const getRun = async () => ((await chrome.storage.session.get(PAR_KEY))[PAR_KEY] as ParRun | undefined) ?? null;
 const setRun = (run: ParRun) => chrome.storage.session.set({ [PAR_KEY]: run });
 
 function chunk(run: ParRun, t: ParTab): ParChunk {
-  return { id: run.id, k: t.k, rows: t.rowNos.map((n) => run.rows[n - 1]), rowNos: t.rowNos, post: run.post, print: run.print, printFolder: run.printFolder };
+  return { id: run.id, k: t.k, rows: t.rowNos.map((n) => run.rows[n - 1]), rowNos: t.rowNos, post: run.post, print: run.print, printFolder: run.printFolder, tabs: run.tabs.length };
 }
 // ---- Per-tab iWrite sessions (phase 5). A cookie-less GET of the login's handover link (valid ~30 s) makes a new session;
 // its id is read from the page's rewritten links, so the browser's own cookie (the lead tab's session) is never touched.

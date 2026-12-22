@@ -8,7 +8,7 @@ async function claim() {
   if (loadState()) return;
   let c: ParChunk | null = null;
   try { c = await chrome.runtime.sendMessage<ParMsg, ParChunk | null>({ type: 'par-claim' }); } catch { /* no background: not a worker */ }
-  if (c?.id) saveState(newRun(c.rows, c.post, c.print, { par: c.id, rowNos: c.rowNos, printFolder: c.printFolder }));
+  if (c?.id) saveState(newRun(c.rows, c.post, c.print, { par: c.id, rowNos: c.rowNos, printFolder: c.printFolder, tabs: c.tabs }));
 }
 
 // The COC the page opens in a new tab (/iWrite/printCoc) gets a copy of sessionStorage: it must never resume the run.

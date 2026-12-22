@@ -4,7 +4,10 @@ import type { AgentInput, DateInput, HeaderInput, RiskInput } from '../../src/fl
 
 type Field = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 
-export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// Waits in the service worker: Chrome/Edge throttle timers in background tabs (>=1 s, ~1/min after 5 min hidden), its timers not.
+// Plain timer when loaded outside the extension (coc-module.spec injects this file into the page).
+export const sleep = (ms: number): Promise<unknown> =>
+  globalThis.chrome?.runtime?.id ? chrome.runtime.sendMessage({ type: 'sleep', ms }) : new Promise((r) => setTimeout(r, ms));
 export const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel);
 
 export function must<T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document): T {
@@ -108,8 +111,9 @@ export async function fillHeader(h: HeaderInput) {
   setValue(HEADER.assuredName2, h.assuredName2);
   setValue(HEADER.address1, h.address1);
   setValue(HEADER.address2, h.address2);
-  await selectLabel(HEADER.province, h.province);
   const postal = must<HTMLSelectElement>(HEADER.postal);
+  postal.length = 1; // a retry finds the last try's list; picked from it, the AJAX refill below would blank it ("Please Select Post Code")
+  await selectLabel(HEADER.province, h.province);
   await waitFor(() => postal.options.length !== 1 || null, 'postal list (AJAX)'); // AJAX fills it
   if (h.postal) await selectLabel(HEADER.postal, h.postal);
   else { postal.selectedIndex = 1; fire(postal); }
@@ -119,13 +123,14 @@ export async function fillHeader(h: HeaderInput) {
   await selectAgent(h.agent);
 }
 
-/** Opens Car Details and fills it. Does not click Add to List. */
+/** Opens Car Details and fills it. Does not click Add to List. Safe to run again (steps.ts retries it). */
 export async function fillRisk(r: RiskInput) {
-  must(DETAILS.newBtn).click();
+  if (!visible($(DETAILS.plateNumber))) must(DETAILS.newBtn).click();
   await waitFor(() => visible($(DETAILS.plateNumber)), 'Car Details form');
   await selectValue(DETAILS.coverType, r.coverType);
   if (r.manualCocNo) {
-    must(DETAILS.manualCoc).click();
+    const manual = must<HTMLInputElement>(DETAILS.manualCoc);
+    if (!manual.checked) manual.click(); // a toggle: a retry must not untick it
     setValue(DETAILS.cocNumber, r.manualCocNo);
   }
   setValue(DETAILS.authNumber, r.authNo);

@@ -61,6 +61,8 @@ Exact message and state types: `coc-extension/src/parallel.ts`.
    - Requires per-tab sessions: COC Module search results may also be session-bound.
    - Each print test is a real print: needs Dabs's approval per run (CLAUDE.md).
 
-Not in scope: auto-closing tabs, a shared row queue, overlapping prints inside one tab, direct print POSTs without the
-dialog (all discussed 2026-12-22, not approved), a Post-on parallel run (needs Dabs's approval per run; the
+Not in scope: auto-closing tabs, a shared row queue, direct print POSTs without the dialog (discussed 2026-12-22, not
+approved). **Approved by Dabs 2026-12-22 (built in 0.3.0):** overlapping prints in one tab (up to 3 in flight), re-POST of a
+failed print (3 tries), and a failed row is skipped instead of ending the tab (harmless actions retried 3 times first; 3
+failed rows in a row stop the tab), a Post-on parallel run (needs Dabs's approval per run; the
 Show Details → Authenticate → Update to List path in parallel is still unproven — see PROGRESS 2026-12-18).

@@ -245,3 +245,94 @@ Append after every phase: date, phase, what was done, files changed, verificatio
 - Slowness: all waits poll with `sleep(100/200)` and worker tabs open in the background; real Chrome/Edge throttle timers in
   hidden tabs (≥1 s, ~1/min after 5 min). NOT measured: Playwright forces pages visible, and a raw Chromium try here also
   reported "visible". Possible fix (not approved): event-driven waits (MutationObserver) instead of timer polling.
+
+## 2026-12-22 (evening) — 100-row 5-tab run: misfiled PDFs found and fixed
+- Dabs's run: Posted 100 • Verified 100 • Printed 88. Failures: 8 × "no PDF captured within 45 s", 4 × "printCoc returned text/html".
+- **Bug (found by checking every saved PDF's text against its file name): 6 of 88 files held the previous row's COC.**
+  Print replies carried no ID, so a late reply (after a 45 s timeout or an HTML reply) was taken by the next row in the same
+  tab, and the shift ran on. Wrong files: COC_…8388 (holds …8386 / 100471295), …8390 (…8388), …8391 (…8389 / 100471298),
+  …8392 (…8391), …8394 (…8392), …8397 (…8394). COCs of 100471300 and 100471306 were never saved; 100471295 and 100471298
+  (marked failed) do have PDFs, under the wrong names. The other 82 files match.
+- Fix: the arm value is a per-print token; page-hook echoes it; the content script ignores replies with another token.
+  Unit 29 pass; mocked print-download, parallel-print, verify-print-only pass. Not yet seen in a real print run; zip not rebuilt.
+- Successful prints take ~5.8 s steady; the 9.2 s average is inflated by the 8 × 46 s timeouts. Cause of the timeouts and the
+  HTML replies is unknown (the HTML body was not logged).
+
+## 2026-12-22 (night) — 0.2.2: waits no longer throttled in background tabs
+- Evidence from the 100-row CSV: the foreground tab (rows 1, 6, 11 …) ran header/risk/auth/post at ~2.4/1.9/4.0/2.4 s; the four
+  background tabs at ~7.5/3/7/3 s, and rows 42–58 (5+ min into the run) had 36–57 s headers: Chrome's intensive throttling
+  (timers ~1/min after 5 min hidden). Background tabs set the run's length.
+- Fix: `dom.ts sleep` (used by `waitFor`/`waitIdle`, i.e. every wait) asks the service worker to wait (`{type:'sleep', ms}`), whose
+  timers are not throttled; plain timer when `chrome.runtime` is absent (coc-module.spec injects dom.ts). `verifyRow` gets `sleep`.
+  Unit 29 pass; background, coc-module (live, read-only), modal-print, print-download/parallel-print/verify-print-only (mocked) pass.
+  Not measurable in Playwright (pages forced visible): the next real multi-tab run's CSV is the check (background-tab t_* should
+  match the foreground tab). iWrite's own page timers (jQuery dialogs/AJAX widgets) are still throttled.
+- 0.2.2 also carries the print-token fix. Zip re-packed.
+
+## 2026-12-22 (night, later) — 0.2.3: print failures say what the server returned
+- `page-hook.ts`: an HTML/non-200 reply now gives `…not a PDF: <title + body text, scripts/styles removed, first 300 chars>`
+  (prefixed `[redirected to <path>]` when the POST was redirected, e.g. to a login page). Parsed with DOMParser: nothing runs.
+- Page-hook posts `print-sent` (with the token) before the fetch. A 45 s timeout now reads either
+  `print request sent, no reply from the server after N s` (server slow/stuck) or `…the page never submitted the print form`.
+  A reply that arrives after the timeout is still ignored (not added to the row).
+- New mocked test in `e2e/print-download.spec.ts` (HTML reply → exact note, no file). Unit 29 pass; print-download,
+  parallel-print, verify-print-only (mocked), coc-module (live, read-only), background pass. Zip packed as 0.2.3.
+
+## 2026-12-22 (night) — 0.2.3 run (5 tabs, 100 rows, Post+print): speed fix works; 3 tabs stopped at the auth result dialog
+- **Speed:** background tabs now match the foreground tab: header/risk/post ~2.4/1.9/2.4 s in every tab (was ~7.5/3/3 with
+  36–57 s outliers). Auth ~6 s in background tabs vs ~4 s in the foreground one (iWrite's own dialog timers are still throttled).
+  Successful prints a steady ~5.8 s with 2 tabs printing, same as with 5: the server does not queue PDFs, so overlapping
+  prints would pay off (not approved).
+- **Print timeouts now explained:** 4 rows `print request sent, no reply from the server after 45 s` (56, 61, 71, 95).
+  The server got the request and never answered in time. No HTML replies this run.
+- **Stop:** rows 48 (100471426), 69 (100471440), 77 (100471447), tabs 3/4/2: `Timed out waiting for authentication result
+  dialog to close`. Authentication had SUCCEEDED (code checks Auth No + flag P before OK): auth numbers consumed, policies
+  saved, NOT updated with the auth no, NOT posted. Clean up by hand. Each stop ended that tab: 20 rows never ran
+  (53 58 63 68 73 78 83 88 93 98, 74 79 84 89 94 99, 82 87 92 97) and that tab's 37 posted rows were never verified/printed.
+- Likely cause (not proven: OK's handler not seen): a background tab's dialog animation runs on throttled page timers; now that
+  our waits are fast, OK is clicked mid-animation and lost (previously our 1 s+ polls hid this). Fix 0.2.4: click OK again every
+  2 s until the dialog is closed (OK assumed to only close it). Unit pass; NOT testable without a real authentication.
+
+## 2026-12-22 (night) — 0.3.0: failed rows are skipped; overlapping prints (both approved by Dabs)
+- **Retry then skip.** Only actions that change nothing on the server are retried, 1 try + 2 retries (`tries()` in steps.ts):
+  filling the header, filling Car Details (`fillRisk` now safe to repeat: New only if the form is closed, manual-COC toggle
+  only if unticked), opening/filling the Authenticate dialog, waiting for the auth result (up to 3 × 60 s), closing the
+  result dialog, waiting for the Post banner. NEVER re-clicked: Next, Add to List, Authenticate Submit, Update to List, Post.
+  After that, or on any other row failure (validation, wrong page, watchdog), the row is recorded `failed` (note says if a
+  policy was saved and needs clean-up) and the run goes on with a fresh header page. 3 failed rows in a row stop the run
+  (`Stopped: 3 rows in a row failed…`) so a broken session cannot leave a trail of half-saved policies. Posted rows of a run
+  are verified/printed as before. End view adds "Failed rows N".
+- **Overlapping prints.** Per tab up to 3 prints in flight: `startPrint` returns once page-hook has sent the POST (form
+  fields snapshotted at submit), the next row is searched meanwhile; results are written with load-modify-save
+  (`patchResult`) so they and the Stop button never overwrite each other; the phase ends when all have finished. A reload
+  marks every `printing` row `failed: interrupted`. A Submit that sent nothing is redone (3 tries); page-hook POSTs a failed
+  print (HTML, HTTP error, network, 30 s no reply) up to 3 times; content-side limit 100 s via the service-worker sleep.
+- Tests: unit 29 pass. Mocked: 2-policy verify-print-only (1st POST HTML → retried; 2nd print's POST starts before the 1st PDF
+  returns; print dialog is closed after Submit), print-download (HTML 3× → `(3 tries)`, 3 POSTs), parallel-print pass.
+  Live read-only: `extension.spec` "failing rows are retried, skipped, and 3 in a row stop" (branch ZZ, nothing saved) and
+  "interrupted row is skipped" pass; coc-module, background, modal-print pass. `extension.spec` "invalid file is rejected"
+  FAILS before and after this change (stale: expects the old 12-character authNo message). Not run: real Post/auth/print.
+- Zip packed as 0.3.0.
+
+## 2026-12-22 (night) — 0.3.0 run (5 tabs, 100 rows; CSV coc-extension/testing-results/coc-results-2026-12-22-10-02-48.csv) → 0.3.1
+- Result: posted 94, printed 72. Retries worked: many prints at ~36 s = 1st POST got no reply in 30 s, 2nd succeeded.
+- **Server overloaded by prints:** 5 tabs × 3 in flight = 15 at once → PDFs 36–92 s, 4 prints failed after 100 s, 3 searches
+  hit the 15 s AJAX limit (24, 42, 47: verify error, not printed), searches 3–15 s (was 0.2). Fix: a run shares a budget of
+  5 prints at once (5 tabs → 1 each, 2 → 2, 1 → 3); chunks now carry `tabs`. Searches (read-only) retried 3 times.
+- **Tab 5 printed nothing:** rows 90 (auth dialog), 95, 100 (Post Code) failed in a row → the 3-in-a-row stop ended the tab
+  before its 15 posted rows were printed. Fix: the stop now ends POSTING only; posted rows are still verified/printed, then
+  the run ends as an error ("Stopped posting: … the N row(s) after row R were not run").
+- **"Please Select Post Code" (95, 100) was a 0.3.0 retry bug:** a retried fillHeader picked the Post Code from the previous
+  try's list, then the province AJAX refill blanked it. Fix: clear the list before selecting the province. Test
+  `extension.spec` "retried header keeps its Post Code" (agent 99999999 → 3 header tries, nothing saved) fails without the
+  fix ("-- Please Select --"), passes with it.
+- **Auth result dialog would not close** (50 → 100471502, 90 → 100471549, 99 → 100471548; saved, authenticated, NOT posted:
+  clean up by hand). 20+ OK clicks over 45 s did nothing, so a lost click was not the cause. The page's auth code is inline
+  on viewRisk (not in its .js files: checked read-only), which cannot be opened without saving a policy. 0.3.1: OK 5 times,
+  then the title-bar X; if still open after 45 s, the whole page is saved to Downloads as `auth-dialog-stuck-<polno>.html`
+  (inline scripts + dialog state) and the row is skipped. Auth API itself was slow at times (t_auth 28–49 s on 9 rows).
+- **Row 80:** Next led to `/iWrite/coc/savePolicy` (not the policy page); no policy number read. Policy **100471541** is the
+  one number missing from the run's range: probably row 80's, saved and unposted — check by hand. 0.3.1: a wrong page puts
+  the page's first 200 characters in the note, and a failure after Next says a policy may have been saved.
+- Tests: unit 29; live read-only extension.spec (skip/stop, interrupted, Post Code); mocked print specs; coc-module,
+  background, modal-print: all pass. Zip 0.3.1.

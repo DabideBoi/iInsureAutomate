@@ -41,6 +41,8 @@ export interface RunState {
   par?: string; // parallel run id (docs/PLAN_PARALLEL.md): this tab works one chunk, reports to the background, never verifies/prints
   rowNos?: number[]; // original 1-based Excel row number of rows[i] (parallel chunks); absent = i + 1
   rowT?: { at: number; t: Timings }; // current row's step clock: kept here because the page reloads between steps
+  tabs?: number; // tabs in this parallel run: they share the server's print capacity
+  skips?: number; // rows failed in a row (reset by a row that finishes); 3 stops the run
 }
 
 // sessionStorage: survives full-page post-backs in this tab, gone when the tab closes, so no auto-resume later.
@@ -81,7 +83,7 @@ export const rowOf = (s: RunState, rowNo: number) => s.rows[s.rowNos ? s.rowNos.
 
 const NO_PRINT: PrintOptions = { enabled: false, letterhead: 'N', blankDates: 'N' };
 
-export function newRun(rows: PolicyRow[], post: boolean, print: PrintOptions = NO_PRINT, opts?: { par?: string; rowNos?: number[]; printFolder?: string }): RunState {
+export function newRun(rows: PolicyRow[], post: boolean, print: PrintOptions = NO_PRINT, opts?: { par?: string; rowNos?: number[]; printFolder?: string; tabs?: number }): RunState {
   return { rows, i: 0, step: 'header', post, nextClicks: 0, polno: '', results: [], status: 'running', print, v: 0, startedAt: Date.now(), ...opts };
 }
 

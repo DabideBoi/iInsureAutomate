@@ -23,7 +23,16 @@ for (const mock of [true, false]) {
       const chrome = await launchRealChrome(port++);
       try {
         const posts: string[] = [];
-        if (mock) await chrome.ctx.route('**/iWrite/printCoc', (r) => { posts.push(r.request().method()); return r.fulfill({ status: 200, contentType: 'application/pdf', body: FAKE_PDF }); });
+        const spans: [number, number][] = []; // [start, end] of each POST
+        // 1st POST gets an HTML page (page-hook must POST again); the rest a PDF after 3 s, so overlapping prints are visible.
+        if (mock) await chrome.ctx.route('**/iWrite/printCoc', async (r) => {
+          posts.push(r.request().method());
+          if (posts.length === 1) return r.fulfill({ status: 200, contentType: 'text/html', body: '<html><body>busy</body></html>' });
+          const start = Date.now();
+          await new Promise((ok) => setTimeout(ok, 3000));
+          spans.push([start, Date.now()]);
+          return r.fulfill({ status: 200, contentType: 'application/pdf', body: FAKE_PDF });
+        });
         const page = await chrome.ctx.newPage();
         await page.goto(`${process.env.BASE_URL}/iWrite/generateCsv`);
         const folder = batch ? printFolderName(new Date()) : undefined; // nextRow() does this for 2+ rows
@@ -46,7 +55,11 @@ for (const mock of [true, false]) {
         for (const f of got) expect(readFileSync(join(dir, f)).subarray(0, 4).toString()).toBe('%PDF');
         if (folder) expect(readdirSync(chrome.downloads)).toEqual([folder]); // nothing else in Downloads root
         expect(s.results.map((r: any) => r.file).sort()).toEqual(want.map((f) => (folder ? `${folder}/${f}` : f)));
-        if (mock) expect(posts).toEqual(use.map(() => 'POST'));
+        if (mock) {
+          expect(posts).toEqual([...use.map(() => 'POST'), 'POST']); // one retry after the HTML reply
+          if (batch) expect(spans[1][0]).toBeLessThan(spans[0][1]); // 2nd print's POST started before the 1st PDF came back
+          console.log('PRINT DIALOG VISIBLE AT END', await page.evaluate(() => { const d = document.querySelector('#printNoticeDialog'); return !!d && d.getClientRects().length > 0; }));
+        }
         expect(chrome.ctx.pages().filter((p) => p.url().includes('/iWrite/printCoc'))).toHaveLength(0);
         rmSync(chrome.downloads, { recursive: true, force: true });
       } finally {

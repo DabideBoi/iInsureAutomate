@@ -241,8 +241,11 @@ it again. Search is read-only, so a reload resumes at `v`. A print failure marks
 nothing visible in COC Module, discovery 2026-12-09). The 60 s watchdog is not used here (the page does not reload). Stop is checked
 every row. An unexpected path stops the run. `content.ts` does nothing on `/iWrite/printCoc`.
 
+**Since 0.3.0:** a tab keeps up to 3 prints in flight (the next row is searched once the previous POST is out); page-hook
+POSTs a failed print up to 3 times (30 s each); a failed posting row is recorded and skipped (3 in a row stop the run).
+
 **Print path (Approach B).** The print POST returns the PDF only to that request: a GET of the tab URL returns Chrome's PDF-viewer
-HTML (Approach A failed 2026-12-09). So: content script sets `<html data-coc-print-arm="1">`, clicks the dialog's Submit (with
+HTML (Approach A failed 2026-12-09). So: content script sets `<html data-coc-print-arm="<per-print token>">` (echoed in the reply; replies with another token are ignored), clicks the dialog's Submit (with
 `data-coc-auto-confirm` set and cleared around the click); `page-hook.ts` (MAIN world) replaces the submit of `#printCocForm`
 with one `fetch` POST of the same fields, requires HTTP 200 and a `%PDF` body, and posts a `data:application/pdf` URL back with
 `window.postMessage`. The content script sends `{type:'print-save', url, folder?, fileName}` to `background.ts`, which calls

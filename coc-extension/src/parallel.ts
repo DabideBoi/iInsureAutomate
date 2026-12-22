@@ -51,7 +51,7 @@ export type ParMsg =
   | { type: 'sess-handover'; url: string }; // -> { made: number }  (content script on /iWrite/main?…authKey=…, right after login)
 
 /** A tab's chunk: it starts newRun(rows, post, print, { par: id, rowNos, printFolder }) and verifies/prints its own rows. */
-export interface ParChunk { id: string; k: number; rows: PolicyRow[]; rowNos: number[]; post: boolean; print: PrintOptions; printFolder?: string }
+export interface ParChunk { id: string; k: number; rows: PolicyRow[]; rowNos: number[]; post: boolean; print: PrintOptions; printFolder?: string; tabs: number }
 
 /** A cookie-less page from iWrite carries its new session id in its links (Tomcat URL rewriting): `…;jsessionid=ID`. */
 export function sessionIdFrom(html: string): string | null {

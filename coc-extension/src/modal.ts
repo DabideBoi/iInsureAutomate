@@ -121,7 +121,7 @@ export function mountModal() {
       : `<h2 class="err">${s.status === 'stopped' ? 'Stopped' : 'Stopped with an error'}</h2><p class="err">${esc(s.error ?? 'Stopped by the user.')}</p>`;
     const n = (f: (r: (typeof s.results)[number]) => boolean) => s.results.filter(f).length;
     const summary = s.print.enabled
-      ? `<p>Posted ${n((r) => r.status === 'posted')} • Verified ${n((r) => r.verify === 'verified')} • Printed ${n((r) => r.print === 'saved')} • Not found ${n((r) => r.verify === 'not found')}</p>` : '';
+      ? `<p>Posted ${n((r) => r.status === 'posted')} • Verified ${n((r) => r.verify === 'verified')} • Printed ${n((r) => r.print === 'saved')} • Not found ${n((r) => r.verify === 'not found')} • Failed rows ${n((r) => r.status === 'failed')}</p>` : '';
     const took = `<p>Run time: <b>${s.startedAt && s.endedAt ? fmtDuration(s.endedAt - s.startedAt) : 'not recorded (the run started before this version loaded: refresh the page, then start the run)'}</b></p>`;
     const avg = Object.entries(avgTimings(s.results));
     const timing = avg.length ? `<p>Average per row: ${avg.map(([k, ms]) => `${k} ${(ms / 1000).toFixed(1)} s`).join(' • ')}</p>` : '';
@@ -202,7 +202,7 @@ export function mountModal() {
           return alert(`Cannot start the parallel run: ${chunk?.error ?? 'no reply from the extension'}`);
         }
         // print stays with the background for the merged verify phase; the lead's own chunk never prints
-        saveState(newRun(chunk.rows, chunk.post, chunk.print, { par: chunk.id, rowNos: chunk.rowNos, printFolder: chunk.printFolder }));
+        saveState(newRun(chunk.rows, chunk.post, chunk.print, { par: chunk.id, rowNos: chunk.rowNos, printFolder: chunk.printFolder, tabs: chunk.tabs }));
       }
       lastDraw = '';
       draw();

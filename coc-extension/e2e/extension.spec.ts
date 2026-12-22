@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { chromium, expect, test, type BrowserContext, type Page } from '@playwright/test';
 import writeExcelFile from 'write-excel-file/node';
 import { login, openNewCoc } from '../../src/flows';
-import { COLUMNS } from '../src/excel';
+import { COLUMNS, parsePolicies } from '../src/excel';
 
 // Each run that passes Next saves REAL policies. Post only with EXT_POST=true, set by the developer for that run.
 const POST = process.env.EXT_POST === 'true';
@@ -63,11 +63,49 @@ test('invalid file is rejected before anything is saved', async () => {
   await page.locator('#coc-ext-host #close').click();
 });
 
-test('interrupted run stops and never re-runs a step', async () => {
-  const fake = { rows: [], i: 0, step: 'header-submitted', post: false, nextClicks: 1, polno: '', results: [], status: 'running' };
+// Branch 'ZZ' does not exist, so every row fails at the first field, before Next: nothing is saved. Each row is tried 3 times
+// (fillHeader is harmless to repeat), then skipped; the 3rd failed row in a row stops posting (row 4 never runs).
+test('failing rows are retried, skipped, and 3 in a row stop posting (nothing saved)', async () => {
+  test.setTimeout(240_000);
+  const row = { header: { branch: 'ZZ', prod: 'PTP' }, risk: {} };
+  const fake = { rows: [row, row, row, row], i: 0, step: 'header', post: false, nextClicks: 0, polno: '', results: [], status: 'running', print: { enabled: false } };
+  await page.evaluate((s) => sessionStorage.setItem('coc-ext-run', JSON.stringify(s)), fake);
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem('coc-ext-run')!).status), { timeout: 200_000 }).not.toBe('running');
+  const s = await page.evaluate(() => JSON.parse(sessionStorage.getItem('coc-ext-run')!));
+  expect(s.status).toBe('error');
+  expect(s.error).toMatch(/^Stopped posting: 3 rows in a row failed; the 1 row\(s\) after row 3 were not run\. Row 3: /);
+  expect(s.results.map((r: any) => [r.row, r.status, r.polno])).toEqual([[1, 'failed', ''], [2, 'failed', ''], [3, 'failed', '']]);
+  for (const r of s.results) expect(r.note).toMatch(/option .*ZZ.* \(3 tries\)$/);
+  await page.locator('#coc-ext-host #clear').click();
+});
+
+// Agent 99999999 does not exist: fillHeader fails at the last field (before Next: nothing saved), so it is tried 3 times and
+// each try selects the province again. The Post Code must survive that (0.3.0 run: "Please Select Post Code" after a retry).
+test('retried header keeps its Post Code (nothing saved)', async () => {
+  test.setTimeout(180_000);
+  const rec: Record<string, string> = { ...record(token()), agentCode: '99999999' };
+  const { rows, errors } = parsePolicies([[...COLUMNS], COLUMNS.map((c) => rec[c] ?? '')]);
+  expect(errors).toEqual([]);
+  const fake = { rows, i: 0, step: 'header', post: false, nextClicks: 0, polno: '', results: [], status: 'running', print: { enabled: false } };
+  await page.evaluate((s) => sessionStorage.setItem('coc-ext-run', JSON.stringify(s)), fake);
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem('coc-ext-run')!).status), { timeout: 150_000 }).not.toBe('running');
+  const s = await page.evaluate(() => JSON.parse(sessionStorage.getItem('coc-ext-run')!));
+  expect(s.results[0].note).toMatch(/agent 99999999 .*\(3 tries\)$/);
+  await page.waitForTimeout(1000); // let any late province AJAX land
+  expect(await page.locator('#postal option:checked').textContent()).toBe('Abra-BANGUED'); // the page stays: last row, no reload
+  await page.locator('#coc-ext-host #clear').click();
+});
+
+test('interrupted row is skipped and never re-runs a step', async () => {
+  const fake = { rows: [], i: 0, step: 'header-submitted', post: false, nextClicks: 1, polno: '', results: [], status: 'running', print: { enabled: false } };
   await page.evaluate((s) => sessionStorage.setItem('coc-ext-run', JSON.stringify(s)), fake);
   await page.reload();
   await expect(page.locator('#coc-ext-host')).toContainText('Interrupted');
+  const s = await page.evaluate(() => JSON.parse(sessionStorage.getItem('coc-ext-run')!));
+  expect(s).toMatchObject({ status: 'done', step: 'header-submitted', nextClicks: 0 }); // skipped: no Next re-clicked
+  expect(s.results).toMatchObject([{ row: 1, status: 'failed' }]);
   await page.locator('#coc-ext-host #clear').click();
   await expect(page.locator('#coc-ext-host #fab')).toBeVisible();
 });
