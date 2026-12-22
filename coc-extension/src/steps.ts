@@ -1,11 +1,13 @@
-import { COC_MODULE, COMMON, DETAILS, HEADER } from '../../src/selectors';
-import { $, fillHeader, fillRisk, must, openPrintDialog, ready, searchCoc, setPrintOptions, submitPrintDialog, validationErrors, visible, waitFor, type GridRow } from './dom';
-import { loadState, saveState, type RunState } from './state';
+import { AUTH, COC_MODULE, COMMON, DETAILS, HEADER } from '../../src/selectors';
+import { $, clickDialogButton, fillHeader, fillRisk, must, openPrintDialog, ready, searchCoc, selectValue, setPrintOptions, submitPrintDialog, validationErrors, visible, waitFor, type GridRow } from './dom';
+import { lap, loadState, rowOf, saveState, type RunState, type TimingKey, type Timings } from './state';
 import { printFileName, printFolderName, verifyRow, type PrintReply } from './verify';
 
 const onHeaderPage = () => /\/iWrite\/coc\/createNewCocPolicy/.test(location.pathname);
+const onViewRiskPage = () => /\/iWrite\/coc\/viewRisk/.test(location.pathname);
 const onViewPage = () => /\/iWrite\/coc\/viewPolicy/.test(location.pathname);
 const COC_HEADER_URL = '/iWrite/coc/createNewCocPolicy';
+const rowNo = (s: RunState) => s.rowNos?.[s.i] ?? s.i + 1; // original Excel row (parallel chunks)
 
 function fail(s: RunState, msg: string) {
   if (s.step.startsWith('coc-')) { // verify/print phase: s.i is past the last row, so no "row N+1" result
@@ -14,9 +16,9 @@ function fail(s: RunState, msg: string) {
   const polno = s.polno || $<HTMLInputElement>(DETAILS.polno)?.value.trim() || '';
   const left = polno ? ` Policy ${polno} was saved and is not posted: clean it up by hand.` : '';
   const last = s.results[s.results.length - 1];
-  if (last?.row === s.i + 1) Object.assign(last, { status: 'failed', note: msg }); // row already logged as added
-  else s.results.push({ row: s.i + 1, polno, cocNo: '', status: 'failed', note: msg });
-  saveState({ ...s, status: 'error', error: `Row ${s.i + 1}: ${msg}${left}` });
+  if (last?.row === rowNo(s)) Object.assign(last, { status: 'failed', note: msg }); // row already logged as added
+  else s.results.push({ row: rowNo(s), polno, cocNo: '', status: 'failed', note: msg });
+  saveState({ ...s, status: 'error', error: `Row ${rowNo(s)}: ${msg}${left}` });
 }
 
 // If the click doesn't lead to a new page, stop instead of sitting silent. Dies with the page on success.
@@ -35,15 +37,46 @@ function submit(s: RunState, step: RunState['step'], selector: string) {
   watchdog();
 }
 
+function postOrNext(s: RunState) {
+  if (!s.post) return nextRow(s);
+  // Post is final. Marker is written by submit() before the click.
+  document.documentElement.dataset.cocAutoConfirm = '1';
+  return submit(s, 'post-submitted', DETAILS.post);
+}
+
+/** viewRisk page: Authenticate -> dialog -> Submit (external API, never retried) -> check the result -> Update to List. */
+async function authenticate(s: RunState) {
+  const a = s.rows[s.i].risk.auth!;
+  must(AUTH.button).click();
+  await waitFor(() => visible($(AUTH.dialog)), 'Authenticate dialog');
+  await selectValue(AUTH.regType, a.regType);
+  await selectValue(AUTH.mvType, a.mvType);
+  await selectValue(AUTH.taxType, a.taxType);
+  await selectValue(AUTH.mvPremType, a.mvPremType);
+  saveState({ ...s, step: 'auth-submitted' }); // marker first: the API call is not idempotent
+  clickDialogButton(AUTH.dialog, 'Submit');
+  await waitFor(() => visible($(AUTH.confirmDialog)), 'authentication result dialog', 60_000);
+  const authNo = must<HTMLInputElement>(DETAILS.authNumber).value.trim();
+  if (!authNo || must<HTMLInputElement>(AUTH.flag).value !== 'P') {
+    const why = $(AUTH.error)?.textContent?.trim() || $('.cocElseRow')?.textContent?.trim() || 'no Auth No returned';
+    return fail(s, `Authentication failed: ${why}`);
+  }
+  // The modal result dialog's overlay swallows script clicks beneath it (live test 2026-12-15): close it first.
+  clickDialogButton(AUTH.confirmDialog, 'OK');
+  await waitFor(() => !visible($(AUTH.confirmDialog)) || null, 'authentication result dialog to close');
+  submit({ ...s, step: 'update-submitted' }, 'update-submitted', AUTH.update); // Save = Update to List
+}
+
 function nextRow(s: RunState) {
   s.i++;
   s.polno = '';
   s.nextClicks = 0;
   if (s.i >= s.rows.length) {
+    // A parallel chunk verifies/prints its own rows too; its printFolder (one per Run) came with the chunk.
     if (s.post && s.print.enabled && s.results.some((r) => r.status === 'posted')) {
       s.step = 'coc-module';
       s.v = 0;
-      if (s.rows.length >= 2) s.printFolder = printFolderName(new Date());
+      if (!s.par && s.rows.length >= 2) s.printFolder = printFolderName(new Date());
       saveState(s);
       location.assign(COC_MODULE.url);
       return;
@@ -59,10 +92,13 @@ function nextRow(s: RunState) {
 }
 
 /** Ticks the row, sets the options the user chose, prints (page-hook captures the PDF), has the background save it. Returns folder/file. */
-async function printRow(s: RunState, match: GridRow, cocNo: string): Promise<string> {
+async function printRow(s: RunState, match: GridRow, cocNo: string, tm: Timings): Promise<string> {
   const fileName = printFileName({ branch: match.branch, prod: match.prod, polno: match.polno, cocNo, authNo: '' });
+  let at = Date.now();
+  const lapTo = (k: TimingKey) => { const now = Date.now(); tm[k] = now - at; at = now; };
   await openPrintDialog(match);
   setPrintOptions(s.print);
+  lapTo('dialog');
   const captured = new Promise<{ url?: string; error?: string }>((resolve) => {
     const done = (r: { url?: string; error?: string }) => { clearTimeout(t); window.removeEventListener('message', on); resolve(r); };
     const on = (e: MessageEvent) => { if (e.source === window && e.data?.cocExt === 'print-result') done(e.data); };
@@ -71,10 +107,13 @@ async function printRow(s: RunState, match: GridRow, cocNo: string): Promise<str
   });
   document.documentElement.dataset.cocPrintArm = '1'; // page-hook consumes it on the first print-form submit
   try {
+    at = Date.now();
     submitPrintDialog(); // PRINTS (once). Sets and clears data-coc-auto-confirm around the click.
     const got = await captured;
+    lapTo('pdf');
     if (!got.url) throw new Error(got.error ?? 'no PDF captured');
     const res = await chrome.runtime.sendMessage<object, PrintReply>({ type: 'print-save', url: got.url, folder: s.printFolder, fileName });
+    lapTo('save');
     if (res?.type !== 'print-saved') throw new Error(res?.type === 'print-failed' ? res.reason : 'no reply from the background');
     return s.printFolder ? `${s.printFolder}/${res.fileName}` : res.fileName;
   } finally {
@@ -98,8 +137,9 @@ async function verifyPhase(): Promise<void> {
     else if (!r.verify || (r.verify === 'verified' && !r.print)) { // 2nd case: page reloaded after verify, before print
       s.step = 'coc-search';
       saveState(s);
-      const row = s.rows[r.row - 1];
+      const row = rowOf(s, r.row);
       let out: { verify: string; match?: GridRow };
+      const t0 = Date.now();
       try {
         out = await verifyRow((f) => searchCoc(r.polno, f), { branch: row.header.branch, prod: row.header.prod, polno: r.polno, cocNo: r.cocNo, authNo: row.risk.authNo });
       } catch (e) {
@@ -109,13 +149,14 @@ async function verifyPhase(): Promise<void> {
       if (!t) return;
       const tr = t.results[s.v];
       tr.verify = out.verify;
+      (tr.t ??= {}).search = Date.now() - t0;
       if (!out.match) tr.print = 'skipped'; // only 'verified' rows are printed
       else if (t.status === 'running') {
         tr.print = 'printing'; // marker BEFORE the click: a reload from here on is 'failed: interrupted', never a 2nd print
         t.step = 'coc-print';
         saveState(t);
         try {
-          const file = await printRow(t, out.match, tr.cocNo);
+          const file = await printRow(t, out.match, tr.cocNo, tr.t);
           tr.print = 'saved';
           tr.file = file;
         } catch (e) {
@@ -144,6 +185,7 @@ export async function advance(): Promise<void> {
 
     if (s.step === 'header') {
       if (!onHeaderPage() || !$(HEADER.form)) return wrongPage('the COC header page');
+      s.rowT = { at: Date.now(), t: {} }; // row clock starts here; saved by submit() below
       await fillHeader(s.rows[s.i].header);
       return submit(s, 'header-submitted', HEADER.next);
     }
@@ -162,7 +204,8 @@ export async function advance(): Promise<void> {
         return submit(s, 'header-submitted', HEADER.next);
       }
       s.polno = must<HTMLInputElement>(DETAILS.polno).value.trim();
-      console.log(`[coc-ext] row ${s.i + 1}: policy ${s.polno}`);
+      console.log(`[coc-ext] row ${rowNo(s)}: policy ${s.polno}`);
+      lap(s, 'header'); // includes a 2nd Next click
       await fillRisk(s.rows[s.i].risk);
       return submit(s, 'risk-submitted', DETAILS.addToList);
     }
@@ -175,11 +218,38 @@ export async function advance(): Promise<void> {
       const rows = document.querySelectorAll(DETAILS.rows);
       if (rows.length !== 1) return fail(s, `Expected 1 vehicle row, found ${rows.length}`);
       const cocNo = [...rows[0].querySelectorAll('td')][7]?.textContent?.trim() ?? '';
-      s.results.push({ row: s.i + 1, polno: s.polno, cocNo, status: 'added', note: s.post ? 'posting' : 'saved, not posted' });
-      if (!s.post) return nextRow(s);
-      // Post is final. Marker is written by submit() before the click.
-      document.documentElement.dataset.cocAutoConfirm = '1';
-      return submit(s, 'post-submitted', DETAILS.post);
+      s.results.push({ row: rowNo(s), polno: s.polno, cocNo, status: 'added', note: s.post ? 'posting' : 'saved, not posted' });
+      lap(s, 'risk'); // after the push: copies header + risk onto the new result
+      // Authentication is an external, irreversible call: only done for a run that will Post.
+      if (s.post && s.rows[s.i].risk.auth) {
+        s.results[s.results.length - 1].note = 'authenticating';
+        saveState(s);
+        must<HTMLInputElement>(AUTH.selectRadio).checked = true;
+        return submit(s, 'show-submitted', AUTH.show);
+      }
+      return postOrNext(s);
+    }
+
+    if (s.step === 'show-submitted') {
+      if (!onViewRiskPage()) return wrongPage('the risk details page (viewRisk)');
+      return await authenticate(s);
+    }
+
+    if (s.step === 'auth-submitted') {
+      return fail(s, 'Interrupted while authenticating: the page reloaded before the result. Check the policy by hand; nothing was retried.');
+    }
+
+    if (s.step === 'update-submitted') {
+      // Always verify before Post: the saved risk must show an Auth No in the grid.
+      if (!onViewPage()) return wrongPage('the policy page after Update to List');
+      const rows = document.querySelectorAll(DETAILS.rows);
+      const cells = [...(rows[0]?.querySelectorAll('td') ?? [])].map((c) => c.textContent?.trim() ?? '');
+      if (rows.length !== 1 || !cells[8]) return fail(s, 'Authentication was not saved: the vehicle row shows no Auth No. Not posted.');
+      s.rows[s.i].risk.authNo = cells[8]; // the verify phase searches W/ Auth and compares this
+      Object.assign(s.results[s.results.length - 1], { cocNo: cells[7], note: 'authenticated' });
+      lap(s, 'auth');
+      saveState(s);
+      return postOrNext(s);
     }
 
     if (s.step === 'post-submitted') {
@@ -191,6 +261,7 @@ export async function advance(): Promise<void> {
       const last = s.results[s.results.length - 1];
       last.status = 'posted';
       last.note = 'posted';
+      lap(s, 'post');
       return nextRow(s);
     }
   } catch (e) {

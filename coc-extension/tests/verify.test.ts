@@ -74,3 +74,11 @@ test('printFileName: COC_<cocNo>_<branch>-<prod>-<polno digits>.pdf, forbidden c
   assert.equal(printFileName({ ...want, cocNo: '091000008218161', polno: 'AL-PTP-100470960' }), 'COC_091000008218161_AL-PTP-100470960.pdf');
   assert.equal(printFileName({ ...want, cocNo: 'A/B:C' }), 'COC_A_B_C_AL-PTP-100000001.pdf');
 });
+
+import { fmtDuration } from '../src/state';
+test('fmtDuration: seconds under a minute, minutes + seconds + total seconds above', () => {
+  assert.equal(fmtDuration(42_400), '42 s');
+  assert.equal(fmtDuration(205_000), '3 min 25 s (205 s)');
+  assert.equal(fmtDuration(60_000), '1 min 0 s (60 s)');
+  assert.equal(fmtDuration(-5), '0 s');
+});

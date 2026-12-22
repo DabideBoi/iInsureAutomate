@@ -14,7 +14,11 @@ export interface HeaderInput {
   agent: AgentInput;
 }
 
+/** Authenticate dialog values (AL/DS/SI). Codes are the dropdown option values. */
+export interface AuthInput { regType: string; mvType: string; taxType: string; mvPremType: string }
+
 export interface RiskInput {
+  auth?: AuthInput; // set only for AL/DS/SI rows; authNo is then blank until authenticated
   coverType: '06' | '07'; manualCocNo: string | null; authNo: string;
   assignee1: string | null; assignee2: string;
   plateNumber: string; manufacturer: string; makeModel: string;

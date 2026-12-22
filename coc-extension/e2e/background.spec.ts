@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium, expect, test } from '@playwright/test';
 
-test('service worker starts; permissions are downloads only (no tabs, no host)', async () => {
+test('service worker starts; permissions: downloads, storage, DNR with host access + the iWrite host only (no tabs)', async () => {
   const dist = resolve(__dirname, '../dist');
   const ctx = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), 'coc-prof-')), {
     channel: 'chromium', headless: true, args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`],
@@ -12,7 +12,7 @@ test('service worker starts; permissions are downloads only (no tabs, no host)',
   const sw = ctx.serviceWorkers()[0] ?? (await ctx.waitForEvent('serviceworker'));
   expect(sw.url()).toMatch(/background\.js$/);
   const m = JSON.parse(readFileSync(join(dist, 'manifest.json'), 'utf8'));
-  expect(m.permissions).toEqual(['downloads']);
-  expect(m.host_permissions).toBeUndefined();
+  expect(m.permissions).toEqual(['downloads', 'storage', 'declarativeNetRequestWithHostAccess']);
+  expect(m.host_permissions).toEqual(['http://172.16.29.243/*']);
   await ctx.close();
 });

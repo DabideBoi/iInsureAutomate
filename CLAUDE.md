@@ -12,6 +12,9 @@ policy in COC Module and prints/downloads its COC. Plan: `docs/PLAN_VERIFY_PRINT
 **Never print (submit the Notice Print Option dialog) until Dabs approves that run**; test up to
 the dialog and Cancel. Never click Cancel COC, Spoil COC or Upload Authentication File.
 
+**Parallel mode (approved 2026-12-18):** up to 5 tabs per Run. Plan: `docs/PLAN_PARALLEL.md`; contract:
+`coc-extension/src/parallel.ts`. **Not safe on one shared login** (tabs cross over): per-tab sessions (plan phase 5) first.
+
 ## Project summary
 
 Automate **posting a COC (Certificate of Cover) policy** in Standard Insurance's **iWrite**

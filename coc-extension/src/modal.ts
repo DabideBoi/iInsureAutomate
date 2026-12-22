@@ -1,7 +1,8 @@
 import { readPolicies, type PolicyRow, type RowError } from './excel';
 import { advance } from './steps';
-import { clearState, loadState, newRun, saveState, toCsv } from './state';
+import { avgTimings, clearState, fmtDuration, loadState, newRun, rowOf, saveState, toCsv } from './state';
 import { $ } from './dom';
+import { MAX_TABS, type ParChunk, type ParRun } from './parallel';
 import { HEADER } from '../../src/selectors';
 
 const CSS = `
@@ -35,6 +36,18 @@ export function mountModal() {
   let errors: RowError[] = [];
   let fileName = '';
   let lastDraw = '';
+  let tabs = 1; // Tabs field; set on the input as a property in wire() so typing never changes the html (no redraw)
+  let parRun: ParRun | null | undefined; // last par-status reply; undefined = none yet
+  let polling = false, lastPoll = 0;
+
+  function pollPar() {
+    if (polling || Date.now() - lastPoll < 500) return;
+    polling = true; lastPoll = Date.now();
+    chrome.runtime.sendMessage({ type: 'par-status' })
+      .then((r: ParRun | null) => { parRun = r ?? null; })
+      .catch(() => { parRun = null; })
+      .finally(() => { polling = false; });
+  }
 
   const onHeader = () => !!$(HEADER.form) && /createNewCocPolicy/.test(location.pathname);
 
@@ -60,6 +73,7 @@ export function mountModal() {
           <div style="color:#555">Files are saved to your Downloads folder. A batch goes into <code>BulkPrinting_&lt;date-time&gt;</code>.</div>
         </div>
       </div>
+      ${rows.length >= 2 && !bad ? `<p>Tabs: <input type="number" id="tabs" min="1" max="${MAX_TABS}" value="1" style="width:4em"> <span style="color:#555">Runs rows in up to ${MAX_TABS} tabs at once on this login. Keep all tabs open.</span></p>` : ''}
       <div class="row"><button class="primary" id="run" ${rows.length && !bad ? '' : 'disabled'}>Run</button><button id="close">Close</button></div>`;
   }
 
@@ -67,7 +81,7 @@ export function mountModal() {
     if (s.step.startsWith('coc-')) {
       const n = s.results.length, r = s.results[s.v];
       const now = !r ? '' : r.print === 'printing' ? 'Printing…' : r.verify ? (r.verify === 'verified' ? 'Verified' : r.verify)
-        : `Searching (${s.rows[r.row - 1]?.risk.authNo ? 'W/ Auth' : 'W/O Auth'})`;
+        : `Searching (${rowOf(s, r.row)?.risk.authNo ? 'W/ Auth' : 'W/O Auth'})`;
       return `<h2>Verifying and printing: ${Math.min(s.v + 1, n)} of ${n}</h2>
         <progress max="${n}" value="${s.v}" style="width:100%"></progress>
         <p>${esc(now)}${r ? ` — policy ${esc(r.polno)}` : ''}. Keep this tab open and do not click anything on the page.</p>
@@ -87,18 +101,51 @@ export function mountModal() {
           .join('')}</table>`
       : '';
 
+  function parView(run: ParRun) {
+    const res = run.tabs.flatMap((t) => t.progress?.results ?? []).sort((a, b) => a.row - b.row);
+    const state = (p: ParRun['tabs'][number]['progress']) => !p ? 'Starting…'
+      : p.status === 'running' ? (p.step.startsWith('coc-') ? `verify/print ${Math.min((p.v ?? 0) + 1, p.results.length)} of ${p.results.length}` : `row ${p.i + 1} of ${p.n}`)
+      : p.status === 'done' ? 'Finished' : p.status === 'stopped' ? 'Stopped' : 'Error';
+    return `<h2>Running in ${run.tabs.length} tabs: ${res.length} of ${run.rows.length} rows done</h2>
+      <progress max="${run.rows.length}" value="${res.length}" style="width:100%"></progress>
+      <p>Keep all tabs open and do not click anything on their pages.</p>
+      <table><tr><th>Tab</th><th>Progress</th><th>Step</th><th>Policy</th><th>Error</th></tr>${run.tabs
+        .map((t) => `<tr><td>Tab ${t.k + 1}</td><td>${state(t.progress)}</td><td>${esc(t.progress?.step)}</td><td>${esc(t.progress?.polno)}</td><td class="err">${esc(t.progress?.error)}</td></tr>`)
+        .join('')}</table>
+      ${resultsTable(res)}
+      <div class="row">${run.stop ? '<p>Stopping all tabs after their current step…</p>' : '<button class="danger" id="stopall">Stop all tabs after this step</button>'}</div>`;
+  }
+
   function endView(s: NonNullable<ReturnType<typeof loadState>>) {
     const head = s.status === 'done' ? `<h2 class="ok">Finished: ${s.results.length} of ${s.rows.length} row(s)</h2>`
       : `<h2 class="err">${s.status === 'stopped' ? 'Stopped' : 'Stopped with an error'}</h2><p class="err">${esc(s.error ?? 'Stopped by the user.')}</p>`;
     const n = (f: (r: (typeof s.results)[number]) => boolean) => s.results.filter(f).length;
     const summary = s.print.enabled
       ? `<p>Posted ${n((r) => r.status === 'posted')} • Verified ${n((r) => r.verify === 'verified')} • Printed ${n((r) => r.print === 'saved')} • Not found ${n((r) => r.verify === 'not found')}</p>` : '';
-    return `${head}${summary}${resultsTable(s.results)}<div class="row"><button id="csv">Download results (CSV)</button><button class="primary" id="clear">Close and clear</button></div>`;
+    const took = `<p>Run time: <b>${s.startedAt && s.endedAt ? fmtDuration(s.endedAt - s.startedAt) : 'not recorded (the run started before this version loaded: refresh the page, then start the run)'}</b></p>`;
+    const avg = Object.entries(avgTimings(s.results));
+    const timing = avg.length ? `<p>Average per row: ${avg.map(([k, ms]) => `${k} ${(ms / 1000).toFixed(1)} s`).join(' • ')}</p>` : '';
+    return `${head}${took}${summary}${timing}${resultsTable(s.results)}<div class="row"><button id="csv">Download results (CSV)</button><button class="primary" id="clear">Close and clear</button></div>`;
   }
 
   function draw() {
     const s = loadState();
-    const html = !open && !s ? '' : s ? (s.status === 'running' ? progressView(s) : endView(s)) : idleView();
+    let html = !open && !s ? '' : s ? (s.status === 'running' ? progressView(s) : endView(s)) : idleView();
+    // Lead tab of a parallel run: row 1 always goes to tab k = 0 (round-robin), and a content script cannot know its tabId.
+    if (s?.par && s.rowNos?.[0] === 1) {
+      pollPar();
+      const run = parRun?.id === s.par ? parRun : null;
+      if (run?.merged) {
+        const m = run.merged;
+        saveState(m); // replaces the lead's chunk state; m has no par
+        parRun = undefined;
+        void chrome.runtime.sendMessage({ type: 'par-clear' }).catch(() => {});
+        return draw();
+      }
+      if (run) html = parView(run);
+      else if (parRun === undefined && s.status !== 'running') html = '<h2>Checking the other tabs…</h2>';
+      // parRun null (background lost the run): fall back to this tab's own views
+    }
     const showFab = !s && onHeader();
     const key = `${open}|${showFab}|${html}`;
     if (key === lastDraw) return; // avoid redraws that would reset the file input
@@ -128,17 +175,35 @@ export function mountModal() {
       q('after')!.style.display = q<HTMLInputElement>('post')!.checked ? '' : 'none';
       q('vpopts')!.style.display = q<HTMLInputElement>('vp')!.checked ? '' : 'none';
     };
+    const tabsIn = q<HTMLInputElement>('tabs');
+    if (tabsIn) tabsIn.value = String(tabs);
+    tabsIn?.addEventListener('input', () => { tabs = Number(tabsIn.value); });
     q('post')?.addEventListener('change', syncAfter);
     q('vp')?.addEventListener('change', syncAfter);
-    q('run')?.addEventListener('click', () => {
+    q('run')?.addEventListener('click', async (e) => {
+      const n = Math.min(Math.max(Math.trunc(tabs) || 1, 1), MAX_TABS, rows.length);
+      const inTabs = n > 1 ? ` in ${n} tabs` : '';
       const post = !!q<HTMLInputElement>('post')?.checked;
       const radio = (name: string) => (root.querySelector(`input[name=${name}]:checked`) as HTMLInputElement).value as 'N' | 'Y';
       const print = { enabled: post && !!q<HTMLInputElement>('vp')?.checked, letterhead: radio('lh'), blankDates: radio('bd') };
       const ok = post
-        ? confirm(`POST ${rows.length} policy(ies)?${print.enabled ? '\n\nThen each COC is verified and printed to your Downloads folder.' : ''}\n\nPosting is FINAL and cannot be undone.`)
-        : confirm(`Create ${rows.length} policy(ies)? Each one is saved in iWrite (not posted).`);
+        ? confirm(`POST ${rows.length} policy(ies)${inTabs}?${print.enabled ? '\n\nThen each COC is verified and printed to your Downloads folder.' : ''}\n\nPosting is FINAL and cannot be undone.`)
+        : confirm(`Create ${rows.length} policy(ies)${inTabs}? Each one is saved in iWrite (not posted).`);
       if (!ok) return;
-      saveState(newRun(rows, post, print));
+      if (n === 1) saveState(newRun(rows, post, print));
+      else {
+        const btn = e.currentTarget as HTMLButtonElement;
+        btn.disabled = true;
+        const chunk: (ParChunk & { error?: undefined }) | { error: string } | undefined = await chrome.runtime
+          .sendMessage({ type: 'par-start', rows, post, print, tabs: n })
+          .catch((err: Error) => ({ error: err.message }));
+        if (!chunk || chunk.error !== undefined) {
+          btn.disabled = false;
+          return alert(`Cannot start the parallel run: ${chunk?.error ?? 'no reply from the extension'}`);
+        }
+        // print stays with the background for the merged verify phase; the lead's own chunk never prints
+        saveState(newRun(chunk.rows, chunk.post, chunk.print, { par: chunk.id, rowNos: chunk.rowNos, printFolder: chunk.printFolder }));
+      }
       lastDraw = '';
       draw();
       void advance();
@@ -147,6 +212,7 @@ export function mountModal() {
       const cur = loadState();
       if (cur?.status === 'running') saveState({ ...cur, status: 'stopped' });
     });
+    q('stopall')?.addEventListener('click', () => { void chrome.runtime.sendMessage({ type: 'par-stop' }).catch(() => {}); });
     q('csv')?.addEventListener('click', () => {
       if (!s) return;
       const a = document.createElement('a');

@@ -129,3 +129,119 @@ Append after every phase: date, phase, what was done, files changed, verificatio
 0. (Verify + Print track) Phases 0–8 done. Left for Dabs: the real 2-policy batch print (command in the entry above), a real Post + verify/print run when a posting is approved, `npm run pack` and redeploy.
 1. Developer decides on a live Post run through the extension (`EXT_POST=true npm run e2e -- --grep upload`); fix whatever it shows.
 2. Try one row with inception/expiry dates; load `coc-extension/dist` in Edge by hand; ask IT about force-install.
+
+## 2026-12-15 — New step: authenticate AL/DS/SI risks before Post (Dabs's request)
+- Rule from Dabs: branches AL, DS, SI → leave authNo blank; after Add to List select the risk → Show Details → Authenticate → fill modal → Save → Post.
+- Probed live (read-only apart from one saved, unposted test policy **AL-PTP-100471088**, to be cleaned up by hand). Findings are in `SELECTORS_LOG.md` (2026-12-15 rows). No extension code changed yet; Dabs chose "new Excel columns" for the modal values.
+- Open before building: (1) the modal's Submit calls an external authentication API and cannot be undone → needs Dabs's OK for ONE live Submit on 100471088; (2) which button is "Save" (probably `#update` "Update to List" on `viewRisk`) and where it lands (unconfirmed until a Submit is done); (3) DS/SI dialog variant (standard dialog has a password); (4) verify phase: after authenticating, the grid shows an auth no, so `verifyRow` must expect `WA` for these rows.
+- **Built (2026-12-15, not yet run live):** AL/DS/SI rows. Excel: `authNo` must be blank, new columns `regType`, `mvType`, `taxType`, `mvPremType` (codes; template Lists sheet has all choices); other branches unchanged. `steps.ts`: after Add to List, **only when Post is ticked**: select radio → `#show` → `#primeOneAuthenticateButton` → fill dialog → Submit (marker `auth-submitted` first; reload there = stop, never retried) → check `authNo` + flag `P` or stop with the site's message → `#update` (Save, per Dabs) → **always verify before Post**: the grid row must show an Auth No (else stop, not posted) → Post. The Auth No read from the grid is stored on the row so the verify/print phase searches W/ Auth. Unit tests 19 pass; typecheck OK at root and in `coc-extension/`; template/sample regenerated.
+- **Not proven:** the real Submit, where `#update` lands, a possible confirm() on Update to List, DS/SI dialog variant (Dabs: probe a sample later). The only live test needs ONE real Authenticate Submit on a throwaway AL policy (e.g. 100471088, still unposted) and Dabs's go-ahead.
+- **Live authenticate test, 2026-12-15 (Dabs approved one Submit on AL-PTP-100471088): FAILED on the site's answer, so the extension was NOT packed.** Through the extension (`e2e/authenticate.spec.ts`, gated `AUTH_E2E=true AUTH_POLNO=…`): risk selected → Show Details (`/iWrite/coc/viewRisk`) → Authenticate → dialog filled (N / C / 1 / 1) → Submit (one call) → the site answered **"COC Series is already used in a transaction."** The extension read that message, stopped the run with `Authentication failed: …`, did not click Update to List and did not Post. So the mechanics up to Submit work; the success path (auth no returned, `#update`, grid check) is still **unproven**. Policy 100471088 is still saved, unposted, no Auth No (clean up by hand). Two earlier attempts of the same spec never reached Submit (test bugs, no API call in their traces).
+- Open: why the COC series (091000008218201) counts as used (a COC number the authentication system already knows?). Needs Dabs / whoever runs the authentication service. `npm run pack` NOT run.
+- **Authenticate test #2 (fresh policy AL-PTP-100471089, COC …202, one Submit): authentication SUCCEEDED** (site returned `authNo` `LTMS-5EFE-E325-7207`, `successMessage: success`, 19 characters) but the run stopped at Update to List: the script click was **swallowed by the modal "authentication result" dialog's overlay** (jQuery UI). Proven read-only on the same page: with the dialog open a DOM click on `#update` submits 0 times, after closing it 1. Fix in `steps.ts authenticate()`: click OK on `#authConfirmationDialog`, wait until it is closed, then `#update`. **Result:** 100471089 now has an auth no at the authentication service (consumed) but NOT saved on the policy (grid Auth No empty, unposted, Authenticate button still shown). Not re-run: a second Submit would need a fresh policy and Dabs's OK. Also: the Auth No is 19 chars; the old 12-character rule on the server may or may not apply on Update to List; unproven.
+- **Authenticate test #3 PASSED (2026-12-15, fresh AL-PTP-100471090, COC …203, one Submit, no Post):** via the extension: select risk → Show Details → Authenticate → dialog (N/C/1/1) → Submit → auth no `LTMS-25G3-70GG-895G` → OK on the result dialog → Update to List → landed on `viewPolicyDetails?…success=true` → grid check passed (Auth No present) → run `done`, note `authenticated`. The 19-character auth no is accepted on save. Policy 100471090 is saved, authenticated, UNPOSTED (clean up by hand, with 100471088 and 100471089). `npm run pack` run: `coc-extension/coc-extension.zip` rebuilt. Still unproven: the real Post after authentication, the verify/print phase for an authenticated row (W/ Auth search with the stored auth no), DS and SI dialogs, and Excel upload of AL rows through the UI.
+
+## 2026-12-15 (later) — run time + timing test files (Dabs's request)
+- Run time: `RunState.startedAt` (set on Run) and `endedAt` (stamped by `saveState` the first time the status is no longer `running`: done, error or stopped). The end view shows "Run time: 3 min 25 s (205 s)" (`fmtDuration`, unit-tested; covers the verify/print phase too). Not added to the CSV. Runs started before this build have no start time and show nothing.
+- Test files `coc-extension/template/coc-test-10|20|30|100.xlsx` (all branch AL, unique plate/engine/chassis/MV per row, parse with 0 errors). Made by `npm run sample` (also rewrites `coc-sample.xlsx`). Each file has its unique values baked in: use it once, then regenerate. A run WITH Post authenticates and posts every row (real, irreversible); without Post it only saves unposted policies. Not run.
+
+## 2026-12-18 — Parallel mode (up to 5 tabs): read-only probes (Dabs's question; not in a plan, nothing built)
+- Probe script `coc-extension/scripts/probe-parallel.ts` (read-only: login, page loads, Open Policies search; never Next/Add/Post/Authenticate/Print).
+- Header form (`#cocHeaderForm`, action `savePolicy`) has **no Struts token** or per-tab hidden id: two tabs on one login get identical forms.
+- One login = one `JSESSIONID` (path `/iWrite`), shared by all tabs of the profile.
+- The server does **not** serialize requests per session: header-page HTML x5 serial ≈ 550 ms, x5 parallel ≈ 170 ms (= one request), x10 parallel ≈ 230 ms. Full page loads in 5 browser tabs: ≈ 900 ms serial vs ≈ 600 ms parallel (browser's 6-connections-per-host limit on assets).
+- Open Policies (`/iWrite/openPolicyFilter`, category P) finds unposted policies (e.g. 100471088) but only offers Print, not opening the policy, so the policy details page cannot be reached without saving a new policy.
+- **Still unknown (cannot be tested read-only):** whether iWrite keeps the policy being edited in the HTTP session (cross-tab mix-up risk on Add to List / Authenticate / Post), and whether concurrent saves race for COC series numbers. Next: Dabs decides whether to allow a 2-tab save-only test (creates unposted policies to clean up).
+- **2-tab test through the extension PASSED (2026-12-18, approved by Dabs, Post off):** `coc-extension/e2e/parallel-2tab.spec.ts` (gated `PARALLEL_E2E=true`): one login, 2 tabs, each uploads its own 1-row AL file via the modal, Run clicked in both at once. Server order: savePolicy A and B in the same millisecond, then saveRisk A, saveRisk B (worst case: both headers saved before either Add to List). Result: A → 100471129 / COC …227 / its own plate; B → 100471128 / COC …228 / its own plate; COC Module (independent read, WO) confirms each. No mix-up and no COC-series clash on Next + Add to List. Run time 6 s for both rows.
+  - **Unposted, clean up by hand:** 100471128, 100471129.
+  - Not covered (needs Post on): Show Details → Authenticate → Update to List (the Show Details radio value is `loc,riskno,seq,cocNo`, no polno, so `viewRisk` may rely on the session) and Post. These are the remaining parallel risks.
+
+## 2026-12-18 (later) — Parallel mode built (PLAN_PARALLEL.md phases 1–2), live test FAILED: one login is NOT safe
+- Built (2 agents + review): `parallel.ts` (splitRows/mergeRun), background coordinator (`storage` permission), `state.ts`
+  (rowNos, par, report on save, `Result.authNo` so a merge keeps Auth Nos), `steps.ts` (original row numbers, chunks never verify),
+  `content.ts` (claim), `modal.ts` (Tabs field, combined lead view, Stop all). Unit 27 pass; typecheck, build,
+  `background.spec` (now expects downloads + storage) and `modal-print.spec` pass. `npm run pack` NOT run: zip unchanged.
+- Live `e2e/parallel-run.spec.ts` (6 rows, 5 tabs, Post OFF), 3 runs:
+  - Runs 1 and 2 were cut short by MY test bugs (wait matched a tab's "Finished"; then an evaluate during navigation threw).
+    Read-only checks: 100471135–139 and 100471141–144 each hold their own car; **100471140 has a header only (no car)**.
+  - Run 3 ran to the end: **tab 5's Next landed on tab 3's policy 100471148** (page showed it instead of a new policy),
+    its Add to List was rejected (stayed on `/iWrite/coc/saveRisk`), the extension stopped that tab ("Interrupted…").
+    Nothing posted; 100471148 still has only row 3's car; row 5 got no policy. Other rows fine: 147, 149, 150, 151.
+  - **Conclusion: iWrite keeps the policy being edited in the HTTP session.** Near-simultaneous Next clicks in tabs sharing one
+    login cross over (consistent with the known "Next may need 2 clicks"). The earlier 2-tab pass was timing luck.
+    Unknown: whether tab 5's Next overwrote 148's header with row 5's header data (all test rows had identical headers).
+  - Unrelated: 100471145 (posted, authenticated, assured "SAMPLE TEST 1") is someone else's run of a `coc-test-*.xlsx` file
+    on the same server at the same time; not from these tests.
+- **Unposted test policies to clean up by hand:** 100471128, 100471129, 100471135–100471144 (140 = header only),
+  100471147–100471151.
+- Next: Dabs decides (shelve parallel mode / separate logins per tab / lock the session-bound steps). Do not ship the Tabs field.
+
+## 2026-12-22 — Can parallel work? Per-tab iWrite sessions (read-only probes, `scripts/probe-parallel.ts sessions|authkey`)
+- Root cause (2026-12-18): all tabs share ONE iWrite session, which holds the policy being edited. Fix idea: one iWrite session per tab.
+- **Two iWrite sessions for the same user work side by side** (both open the COC header page; a 2nd login did not end the 1st).
+- **The iInsure → iWrite handover ends the iInsure login** (`/iInsure/` then redirects to the login form), so each extra
+  iWrite session needs a fresh iInsure login — unless the `/iWrite/main?umap=…&authKey=…` handover URL can be replayed.
+- NOT finished: the replay test (`authkey` step). The server became unreachable from this machine mid-probe
+  (route via 192.168.0.1: off the office network/VPN). Re-run `npx tsx scripts/probe-parallel.ts authkey` when back on the network.
+- **Parallel run WITH Post (not mine; result pasted by Dabs, 2026-12-22), file `template/coc-test-5.xlsx`, 5 tabs:** tab 1 authenticated
+  and posted **100471171**; tabs 2–5's Next all landed on 100471171 (same session crossover) and stopped at `Element not found: #new`.
+  Read-only checks: 171 = row 1's data (assured "SAMPLE TEST 1", plate PVE2MYJ07, Auth No LTMS-F237-84E5-EG89, COC …261);
+  no leftover policies (100471172–175 not found; 170 is someone else's). Unverified: whether tabs 2–5's header saves touched
+  171's header (the COC Module "assured" column may come from the risk) — check 171's header in iWrite by hand.
+  `coc-test-5.xlsx` values are now used: regenerate (`npm run sample`) before reuse.
+- **Handover-link probes (2026-12-22, read-only, `probe-parallel.ts authkey|authkey5`):** the `/iWrite/main?umap=…&authKey=…` link
+  can be **replayed** with no iWrite cookie: each replay gives a NEW, separate iWrite session that opens the COC header page,
+  and the original session keeps working. 5 sessions from one login: all distinct, all stay valid. The link **expires between
+  30 s and 60 s** after login (15 s/30 s OK; 60 s/150 s/300 s give a session that cannot open COC pages).
+  Implication: an extension could create up to 4 extra sessions right after login and pin one per tab (chrome.cookies +
+  declarativeNetRequest per-tab Cookie header), so tabs no longer share the session that holds the current policy.
+  Not yet known: idle timeout of an unused iWrite session (keep-alive needed?), and IT's view on replaying the handover link.
+  Not yet proven: that separate sessions remove the crossover under real concurrency (needs a Post-off run that saves policies).
+- Plan updated (Dabs, 2026-12-22): `PLAN_PARALLEL.md` phase 5 per-tab sessions (prerequisite), phase 6 per-step timing,
+  phase 7 per-tab printing; status note at the top. Not approved yet: shared row queue, "verify/print whatever was posted",
+  overlapping prints in one tab, direct print POSTs.
+- Next: Dabs decides on (a) hiding the Tabs field in the build now, (b) the 5-window Post-off session test (phase 5 step 1),
+  (c) asking IT about replaying the handover link. Phase 6 (timing) can be built any time; it changes no flow.
+
+## 2026-12-22 (later) — Phase 6 built; phase 5 step 1 PASSED (separate sessions remove the crossover)
+- **Phase 6 (timing) built** (agent): `Result.t` per step (header, risk, auth, post, search, dialog, pdf, save), `lap()`,
+  `avgTimings()`, CSV `t_*` columns (seconds), end-view "Average per row" line. Unit 30 pass. Not seen live with prints yet.
+- **Proof `e2e/sessions-proof.spec.ts`** (gated `SESSIONS_E2E=true`, `MODE=shared|separate`; forced order: every tab's first
+  Next is held until all clicked, then released one by one after the previous was answered):
+  - Control, 1 shared session, 2 tabs: **2 Next clicks → 1 policy** (100471173 "DABS SESSION TEST 2"; tab 1 created none)
+    = crossover reproduced on demand. (Run cut off by a wait bug in my spec → 173 has a header only, no car. Wait fixed.)
+  - **Separate sessions, 5 profiles, sessions replayed from the handover link: PASSED.** 5 tabs done, 5 distinct policies,
+    each with its own car + name in COC Module: 100471174–100471178.
+- Handover response (cookie-less replay): `200`, `Set-Cookie: JSESSIONID=…; Path=/iWrite; HttpOnly`, and the page's links carry
+  the SAME id as `;jsessionid=…` (URL rewriting) → a background `fetch(link, {credentials:'omit'})` can mint a session and
+  read its id from the body without touching the cookie jar.
+- Idle-timeout probe was stopped before its first checkpoint (no result).
+- **Unposted, clean up by hand:** 100471173 (header only), 100471174–100471178.
+- **Phases 5 (mechanism) + 7 built, phase 6 live-confirmed; `npm run pack` done (coc-extension.zip 2026-12-22 16:23).**
+  - Phase 5: `content.ts` on `/iWrite/main?…authKey=…` sends `sess-handover`; background `makeSessions` does 4 cookie-less
+    GETs of the link and reads each new id from the page's `;jsessionid=` links (`sessionIdFrom`, unit-tested); stored in
+    `storage.session` (`coc-sessions`). `par-start` checks each id (`createNewCocPolicy;jsessionid=…` shows the header form),
+    refuses with "log out, log in again" if too few, opens each worker tab blank, adds a DNR session rule for that tab
+    (Cookie = its JSESSIONID, Set-Cookie removed), then navigates it. Rules removed on par-clear / tab close / next start.
+    Manifest: + `declarativeNetRequestWithHostAccess`, `host_permissions: http://172.16.29.243/*`.
+  - Phase 7: chunks carry print options + the run's one `printFolder` (picked at par-start, 2+ rows); each tab goes to
+    COC Module after its rows and verifies/prints them; `rowOf()` maps original row numbers inside a chunk; `mergeRun` only
+    combines (no merged verify phase); lead view shows "verify/print k of n" per tab. `Result.authNo` copy-back removed.
+  - Tests: unit 29 pass; typecheck/build OK. e2e: background, modal-print, print-download (mocked), verify-print-only
+    (mocked x2) pass. **`parallel-run.spec` (live, Post off, 6 rows/5 tabs, extension-made sessions, forced crossover
+    order) PASSED**: 100471180–100471185, each its own car; timing line "Average per row: header 4.6 s • risk 2.7 s".
+    **`parallel-print.spec` (MOCKED print) PASSED**: 2 tabs verified+printed at once, one folder, one POST per policy, merge adopted.
+  - Not proven: a Post-on parallel run (authentication + Post in parallel tabs), a real parallel print, Edge, install-warning
+    text for the new permissions, session idle timeout (probe stopped), IT's view on replaying the handover link,
+    a fresh 1-tab live posting run after these changes (engine change is small; not re-run to save policies).
+  - **Unposted, clean up by hand:** 100471180–100471185 (plus the earlier lists).
+- 2026-12-22: version raised to **0.2.0** (manifest + package.json), re-packed. 0.1.0 = before per-tab sessions (unsafe Tabs);
+  0.2.0 = per-tab sessions + timing + per-tab printing. Dabs's 5-tab Post run on 0.1.0 posted 100471186 with coc-test-5.xlsx
+  row 1 again (same car as 100471171: plate PVE2MYJ07, both authenticated) — duplicate to resolve by hand.
+- 2026-12-22: **0.2.1**. Dabs on 0.2.0: "only 0 of the 3 extra sessions". Real-login check (`e2e/sessions-login.spec.ts`,
+  read-only; the test browser needs `systemRedirect('iWrite')` because the menu click does nothing there) showed session
+  creation is flaky: 1 of 4 once, 4 of 4 next. Fix: `makeSessions` retries (each id checked) until 4 work or ~25 s; Run's
+  error now says why (no login seen since the extension loaded / N made at HH:MM, K still work). After the fix: 4 of 4 twice.
+- Slowness: all waits poll with `sleep(100/200)` and worker tabs open in the background; real Chrome/Edge throttle timers in
+  hidden tabs (≥1 s, ~1/min after 5 min). NOT measured: Playwright forces pages visible, and a raw Chromium try here also
+  reported "visible". Possible fix (not approved): event-driven waits (MutationObserver) instead of timer polling.

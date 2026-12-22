@@ -88,6 +88,22 @@ export const DETAILS = {
   post: '#post',
 } as const;
 
+// AL/DS/SI authentication, on /iWrite/coc/viewRisk (docs/SELECTORS_LOG.md 2026-12-15). Only the PrimeOne dialog (AL) is mapped.
+export const AUTH = {
+  selectRadio: 'input.selected[name=selected]', // on viewPolicyDetails
+  show: '#show',
+  button: '#primeOneAuthenticateButton',
+  dialog: '#primeOneAuthenticateDialog',
+  regType: '#primeOneRegType',
+  mvType: '#primeOneMvType',
+  taxType: '#primeOneTaxType',
+  mvPremType: '#primeOneMvPremType',
+  confirmDialog: '#authConfirmationDialog', // opens after Submit whatever the result
+  error: '#returnErrorMessage',
+  flag: '#carDetailsForm_motor_motor_authFlag', // 'P' after a successful PrimeOne call
+  update: '#update', // "Update to List" = Save
+} as const;
+
 export const COMMON = {
   successBanner: 'ul.success',
   validationBanner: 'ul.validation li', // red banner, e.g. "Authentication Number must be 12 characters"

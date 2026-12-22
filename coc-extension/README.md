@@ -33,6 +33,19 @@ If a row fails, the run **stops** there. The message shows the row and, if the p
 its policy number: that policy is saved but not posted and must be cleaned up by hand. Nothing is retried.
 If the tab is closed or reloaded mid-run, the next page shows *Interrupted* and does nothing further.
 
+### Several tabs at once (optional)
+
+With 2 or more rows, the **Tabs** field (1–5, default 1) runs the rows in that many tabs at the same time.
+Rows are dealt out in turn (row 1 → tab 1, row 2 → tab 2, …); the tab where you clicked Run shows the combined
+progress and one **Stop all** button. Each tab posts its rows, then verifies and prints them into the run's single
+`BulkPrinting_…` folder. At the end the first tab shows all results in Excel row order and one CSV.
+
+- **Log in right before a multi-tab run.** At login the extension opens up to 4 extra iWrite sessions (one per extra
+  tab: tabs sharing one session can save into each other's policy). If they have expired, Run says so: log out, log in
+  again, start the run.
+- Keep every tab open; do not click on their pages. A tab that stops on an error stops only its own rows.
+- The average time per step (header, risk, auth, post, search, dialog, pdf, save) is shown at the end and is in the CSV.
+
 ### Template columns
 
 All columns must be present (any order). Required unless marked optional.
@@ -49,7 +62,8 @@ All columns must be present (any order). Required unless marked optional.
 | agentBranch, agentSearch, agentCode | searched by last name; the row with `agentCode` is picked |
 | coverType | `06` CTPL+PL, `07` CTPL only |
 | manualCocNo | optional |
-| authNo | exactly 12 characters |
+| authNo | exactly 12 characters; **blank for branches AL, DS, SI** |
+| regType, mvType, taxType, mvPremType | **AL, DS, SI only** (required there, ignored elsewhere): the Authenticate dialog values, as codes (see the template's Lists sheet). With Post ticked the extension selects the risk, clicks Show Details and Authenticate, fills the dialog, submits, clicks Update to List, checks the grid shows an Auth No, then Posts. Without Post, nothing is authenticated. |
 | assignee1 (optional), assignee2 (optional) | assignee1 defaults to the assured name |
 | plateNumber, manufacturer, makeModel, color, seats, yearModel | |
 | engineCapacity | `L`, `M`, `H` |

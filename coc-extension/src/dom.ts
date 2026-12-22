@@ -218,6 +218,13 @@ export function submitPrintDialog() {
   try { btn.click(); } finally { delete document.documentElement.dataset.cocAutoConfirm; } // the page never reloads, so it would stay on
 }
 
+/** Clicks a jQuery UI dialog button (Submit/Cancel/OK) by its text. */
+export function clickDialogButton(dialogSel: string, text: string) {
+  const btn = [...(must(dialogSel).closest('.ui-dialog')?.querySelectorAll<HTMLElement>('button') ?? [])].find((b) => norm(b.textContent) === text);
+  if (!btn) throw new Error(`Button "${text}" not found in ${dialogSel}`);
+  btn.click();
+}
+
 export function cancelPrintDialog() {
   (dialogButton('Cancel') ?? must(CM.printDialog).closest('.ui-dialog')?.querySelector<HTMLElement>('.ui-dialog-titlebar-close'))?.click();
 }
