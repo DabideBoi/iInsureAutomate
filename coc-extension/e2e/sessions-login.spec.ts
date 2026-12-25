@@ -1,6 +1,7 @@
 // Read-only: a REAL login (form + iWrite menu click) in a browser with the extension loaded. Does the extension make its
-// extra iWrite sessions at login, and are they still valid? No Run, nothing saved.
-import { mkdtempSync } from 'node:fs';
+// extra iWrite sessions at login (4 worker tabs + the hidden printer), and are they still valid? Then: does iWrite's real COC Module
+// work inside the hidden printer page? No Run, nothing saved, nothing printed.
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium, expect, test } from '@playwright/test';
@@ -42,7 +43,31 @@ test('real login makes the extra sessions', async () => {
     console.log('valid now:', ok.filter(Boolean).length);
     console.log('background responses:\n' + (await Promise.all(bodies)).join('\n'));
     console.log(logs.join('\n'));
-    expect(ok.filter(Boolean).length).toBe(4);
+    expect(ok.filter(Boolean).length).toBe(5);
+
+    // The hidden printer against the real site. The COC No is wrong on purpose: verifyRow answers "mismatch", which is never printed.
+    const list = join(__dirname, 'policies.local.json');
+    if (!existsSync(list)) return;
+    const p = JSON.parse(readFileSync(list, 'utf8'))[0] as { polno: string; branch: string; prod: string; authNo: string };
+    await sw.evaluate(async ({ p, id }) => {
+      const origin = 'http://172.16.29.243';
+      const set = { type: 'modifyHeaders', requestHeaders: [{ header: 'cookie', operation: 'set', value: `JSESSIONID=${id}` }], responseHeaders: [{ header: 'set-cookie', operation: 'remove' }] };
+      await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [1, 2], addRules: [ // same rules as background.ts pinPrinter
+        { id: 1, action: set, condition: { tabIds: [-1], urlFilter: `|${origin}/iWrite/`, resourceTypes: ['sub_frame'] } },
+        { id: 2, action: set, condition: { tabIds: [-1], urlFilter: `|${origin}/iWrite/`, resourceTypes: ['script', 'stylesheet', 'image', 'xmlhttprequest', 'other'], initiatorDomains: ['172.16.29.243'] } },
+      ] as chrome.declarativeNetRequest.Rule[] });
+      await chrome.storage.session.set({ 'coc-par-run': {
+        id: 'live', leadTabId: -5, rows: [{ header: { branch: p.branch, prod: p.prod }, risk: { authNo: p.authNo } }], post: true, startedAt: Date.now(), stop: false,
+        print: { enabled: true, letterhead: 'N', blankDates: 'N' }, printer: { restarts: 0, jobs: {} },
+        tabs: [{ tabId: -5, k: 0, rowNos: [1], claimed: true, progress: { status: 'running', i: 0, n: 1, step: 'header', polno: '', results: [{ row: 1, polno: p.polno, cocNo: 'WRONG-ON-PURPOSE', status: 'posted', note: '' }] } }],
+      } });
+      await chrome.offscreen.createDocument({ url: `printer.html?origin=${encodeURIComponent(origin)}`, reasons: ['IFRAME_SCRIPTING' as chrome.offscreen.Reason], justification: 'test' });
+    }, { p, id: s!.ids[4] });
+    const job = () => sw.evaluate(async () => ((await chrome.storage.session.get('coc-par-run'))['coc-par-run'] as { printer: { jobs: Record<number, { state: string; verify?: string; print?: string; error?: string }> } }).printer.jobs[1] ?? null);
+    await expect.poll(async () => (await job())?.state, { timeout: 60_000 }).toBe('done');
+    console.log('hidden printer on the real COC Module:', JSON.stringify(await job()));
+    expect(await job()).toMatchObject({ verify: expect.stringMatching(/^mismatch: COC No \d+ on site/), print: 'skipped' });
+    expect(ctx.pages().length).toBeLessThanOrEqual(2); // no tab was added
   } finally {
     await ctx.close();
   }

@@ -6,8 +6,9 @@ type Field = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 
 // Waits in the service worker: Chrome/Edge throttle timers in background tabs (>=1 s, ~1/min after 5 min hidden), its timers not.
 // Plain timer when loaded outside the extension (coc-module.spec injects this file into the page).
+const pageSleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export const sleep = (ms: number): Promise<unknown> =>
-  globalThis.chrome?.runtime?.id ? chrome.runtime.sendMessage({ type: 'sleep', ms }) : new Promise((r) => setTimeout(r, ms));
+  globalThis.chrome?.runtime?.id ? chrome.runtime.sendMessage({ type: 'sleep', ms }).catch(() => pageSleep(ms)) : pageSleep(ms); // worker restarted: a wait must not fail the row
 export const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel);
 
 export function must<T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document): T {
@@ -26,6 +27,7 @@ export async function waitFor<T>(fn: () => T | null | undefined | false, what: s
     if (v) return v;
     if (Date.now() > end) throw new Error(`Timed out waiting for ${what}`);
     await sleep(100);
+    document.dispatchEvent(new Event('coc-tick')); // page-hook.ts: moves the page's dialog animations on
   }
 }
 
@@ -99,9 +101,12 @@ async function selectAgent(a: AgentInput) {
 }
 
 export async function fillHeader(h: HeaderInput) {
+  // Branch, product and province each start their own lookup (other lists only): all at once, one wait.
   await selectValue(HEADER.branchCode, h.branch);
-  await waitIdle();
   await selectValue(HEADER.prodcode, h.prod);
+  const postal = must<HTMLSelectElement>(HEADER.postal);
+  postal.length = 1; // a retry finds the last try's list; picked from it, the AJAX refill below would blank it ("Please Select Post Code")
+  await selectLabel(HEADER.province, h.province);
   await waitIdle();
   await setDate(HEADER.inceptionMonth, HEADER.inceptionDay, HEADER.inceptionYear, h.inception);
   await selectValue(HEADER.paymentPlan, h.paymentPlan);
@@ -111,9 +116,6 @@ export async function fillHeader(h: HeaderInput) {
   setValue(HEADER.assuredName2, h.assuredName2);
   setValue(HEADER.address1, h.address1);
   setValue(HEADER.address2, h.address2);
-  const postal = must<HTMLSelectElement>(HEADER.postal);
-  postal.length = 1; // a retry finds the last try's list; picked from it, the AJAX refill below would blank it ("Please Select Post Code")
-  await selectLabel(HEADER.province, h.province);
   await waitFor(() => postal.options.length !== 1 || null, 'postal list (AJAX)'); // AJAX fills it
   if (h.postal) await selectLabel(HEADER.postal, h.postal);
   else { postal.selectedIndex = 1; fire(postal); }

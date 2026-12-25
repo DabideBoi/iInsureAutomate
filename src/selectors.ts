@@ -106,6 +106,7 @@ export const AUTH = {
 
 export const COMMON = {
   successBanner: 'ul.success',
+  overlay: '.ui-widget-overlay', // behind an open modal dialog; removed at once on close, before the fade-out
   validationBanner: 'ul.validation li', // red banner, e.g. "Authentication Number must be 12 characters"
   validationText: /^Please (enter|select) /,
 } as const;

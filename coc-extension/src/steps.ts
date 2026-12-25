@@ -1,6 +1,7 @@
 import { AUTH, COC_MODULE, COMMON, DETAILS, HEADER } from '../../src/selectors';
 import { $, clickDialogButton, fillHeader, fillRisk, must, openPrintDialog, ready, searchCoc, selectValue, setPrintOptions, sleep, submitPrintDialog, validationErrors, visible, waitFor, type GridRow } from './dom';
-import { lap, loadState, rowOf, saveState, type Result, type RunState, type TimingKey, type Timings } from './state';
+import { PRINT_REPLY_MS, PRINTS_AT_ONCE, type ParMsg, type PrintJob, type PrintOutcome } from './parallel';
+import { lap, loadState, rowOf, saveState, type PrintOptions, type Result, type RunState, type TimingKey, type Timings } from './state';
 import { printFileName, printFolderName, verifyRow, type PrintReply } from './verify';
 
 const onHeaderPage = () => /\/iWrite\/coc\/createNewCocPolicy/.test(location.pathname);
@@ -18,7 +19,8 @@ function fail(s: RunState, msg: string) {
     return saveState({ ...s, status: 'error', error: `Verify/print (policy ${s.results[s.v]?.polno ?? '?'}): ${msg}` });
   }
   const polno = s.polno || $<HTMLInputElement>(DETAILS.polno)?.value.trim() || '';
-  const saved = polno ? ` Policy ${polno} was saved and is not posted: clean it up by hand.`
+  const saved = s.step === 'post-submitted' ? ` Post was clicked for policy ${polno}: check in iWrite whether it is posted.`
+    : polno ? ` Policy ${polno} was saved and is not posted: clean it up by hand.`
     : s.step !== 'header' ? ' Next was clicked, so a policy may have been saved: check iWrite.' : '';
   const note = `${msg}${saved}`;
   const last = s.results[s.results.length - 1];
@@ -99,22 +101,11 @@ async function authenticate(s: RunState) {
     const why = $(AUTH.error)?.textContent?.trim() || $('.cocElseRow')?.textContent?.trim() || 'no Auth No returned';
     return fail(s, `Authentication failed: ${why}`);
   }
-  // The modal result dialog's overlay swallows script clicks beneath it (live test 2026-12-15): close it first.
-  // In a background tab the page's dialog animations run on throttled timers and an OK click can be lost (3 of ~60
-  // background-tab rows, 2026-12-22, after waits got fast). OK only closes the dialog, so click it again every 2 s until closed.
-  // 0.3.0 run: 3 rows where 20+ OK clicks over 45 s never closed it (cause unknown: the page's code is not visible to us).
-  // So OK 5 times, then the title-bar X (closes the dialog only). Update is checked in the grid before Post either way.
-  let clicks = 0, at = 0;
+  // The modal result dialog's overlay swallows script clicks beneath it (live test 2026-12-15): close it first. Wait for the
+  // overlay, not the dialog: close() removes it at once, while the fade-out can freeze in a background tab (captured pages, 2026-12-22).
   try {
-    await waitFor(() => {
-      if (!visible($(AUTH.confirmDialog))) return true;
-      if (Date.now() - at > 2000) {
-        at = Date.now();
-        if (++clicks <= 5) clickDialogButton(AUTH.confirmDialog, 'OK');
-        else must(AUTH.confirmDialog).closest('.ui-dialog')?.querySelector<HTMLElement>('.ui-dialog-titlebar-close')?.click();
-      }
-      return null;
-    }, 'authentication result dialog to close', 45_000);
+    clickDialogButton(AUTH.confirmDialog, 'OK');
+    await waitFor(() => !$(COMMON.overlay), 'authentication result dialog to close');
   } catch (e) {
     await saveDebugPage(`auth-dialog-stuck-${s.polno}`);
     throw e;
@@ -151,7 +142,6 @@ function nextRow(s: RunState, afterFail = false) {
 // PDFs take 36–92 s, searches time out and slowed posting in the other tabs. So 5 tabs print 1 each, 2 tabs 2, 1 tab 3.
 const PRINT_BUDGET = 5;
 const printsInFlight = (s: RunState) => Math.min(3, Math.max(1, Math.floor(PRINT_BUDGET / (s.tabs ?? 1))));
-const PRINT_REPLY_MS = 100_000; // page-hook tries a POST up to 3 times, 30 s each
 
 /**
  * Ticks the row, sets the options, submits (PRINTS) and waits only until page-hook has SENT the POST, so the next row can go on
@@ -159,7 +149,9 @@ const PRINT_REPLY_MS = 100_000; // page-hook tries a POST up to 3 times, 30 s ea
  * (Wrapped in an object: an async function returning a bare promise would wait for it.)
  * A Submit that sent nothing (the dialog lost the click) is done again, up to 3 tries: no print was made, so none is repeated.
  */
-async function startPrint(s: RunState, match: GridRow, cocNo: string, tm: Timings): Promise<{ finish: Promise<string> }> {
+async function startPrint(o: { print: PrintOptions; folder?: string; posts: number; postMs?: number }, match: GridRow, cocNo: string, tm: Timings): Promise<{ finish: Promise<string> }> {
+  const postMs = o.postMs ?? PRINT_REPLY_MS; // page-hook gives each POST this long
+  const replyMs = o.posts * postMs + 10_000;
   const fileName = printFileName({ branch: match.branch, prod: match.prod, polno: match.polno, cocNo, authNo: '' });
   let at = Date.now();
   const lapTo = (k: TimingKey) => { const now = Date.now(); tm[k] = now - at; at = now; };
@@ -177,8 +169,10 @@ async function startPrint(s: RunState, match: GridRow, cocNo: string, tm: Timing
   try {
     await tries(async () => {
       await openPrintDialog(match);
-      setPrintOptions(s.print);
+      setPrintOptions(o.print);
       lapTo('dialog');
+      document.documentElement.dataset.cocPrintPosts = String(o.posts);
+      document.documentElement.dataset.cocPrintWait = String(postMs);
       document.documentElement.dataset.cocPrintArm = token; // page-hook consumes it on the print-form submit and echoes it
       submitPrintDialog(); // PRINTS. Sets and clears data-coc-auto-confirm around the click.
       if (!(await Promise.race([sentP.then(() => true), sleep(10_000).then(() => false)]))) throw new Error('the page never submitted the print form');
@@ -191,15 +185,15 @@ async function startPrint(s: RunState, match: GridRow, cocNo: string, tm: Timing
   }
   at = Date.now();
   const finish = (async () => {
-    const timeout: { url?: string; error?: string } = { error: `print request sent, no PDF from the server after ${PRINT_REPLY_MS / 1000} s` };
-    const got = await Promise.race([resultP, sleep(PRINT_REPLY_MS).then(() => timeout)]); // sleep: not throttled in a background tab
+    const timeout: { url?: string; error?: string } = { error: `print request sent, no PDF from the server after ${replyMs / 1000} s` };
+    const got = await Promise.race([resultP, sleep(replyMs).then(() => timeout)]); // sleep: not throttled in a background tab
     window.removeEventListener('message', on); // a reply after this is ignored
     lapTo('pdf');
     if (!got.url) throw new Error(got.error ?? 'no PDF captured');
-    const res = await chrome.runtime.sendMessage<object, PrintReply>({ type: 'print-save', url: got.url, folder: s.printFolder, fileName });
+    const res = await chrome.runtime.sendMessage<object, PrintReply>({ type: 'print-save', url: got.url, folder: o.folder, fileName });
     lapTo('save');
     if (res?.type !== 'print-saved') throw new Error(res?.type === 'print-failed' ? res.reason : 'no reply from the background');
-    return s.printFolder ? `${s.printFolder}/${res.fileName}` : res.fileName;
+    return o.folder ? `${o.folder}/${res.fileName}` : res.fileName;
   })();
   return { finish };
 }
@@ -253,7 +247,7 @@ async function verifyPhase(): Promise<void> {
         const tm: Timings = {};
         // printing changes no policy data (discovery 2026-12-09), so a failed print is recorded and the run goes on
         try {
-          const { finish } = await startPrint(p, out.match, r.cocNo, tm); // returns once the POST is out: one arm at a time
+          const { finish } = await startPrint({ print: p.print, folder: p.printFolder, posts: 3 }, out.match, r.cocNo, tm); // returns once the POST is out: one arm at a time
           const done = finish.then((file) => patchResult(v, { print: 'saved', file }, tm), (e: Error) => patchResult(v, { print: `failed: ${e.message}` }, tm));
           inFlight.add(done);
           void done.finally(() => inFlight.delete(done));
@@ -270,6 +264,55 @@ async function verifyPhase(): Promise<void> {
   await Promise.allSettled(inFlight);
   const end = loadState();
   if (end?.status === 'running' && end.v >= end.results.length) saveState({ ...end, status: end.error ? 'error' : 'done' }); // error: posting was stopped
+}
+
+// The hidden printer (docs/PLAN_PRINTER.md): runs in the offscreen document's COC Module frame for as long as the parallel run lasts.
+// The queue, the retries and the results are the background's; this page only does one turn per job. Search and dialog go one at a
+// time (one grid, one dialog); up to PRINTS_AT_ONCE prints wait for their PDF meanwhile.
+export async function printerLoop(): Promise<void> {
+  const say = async <T>(m: ParMsg): Promise<T> => {
+    const r = await chrome.runtime.sendMessage<ParMsg, T | { error: string }>(m);
+    if (r && typeof r === 'object' && 'error' in r) throw new Error(r.error);
+    return r as T;
+  };
+  setInterval(() => void say({ type: 'par-print-alive' }).catch(() => {}), 10_000);
+  await ready();
+  const inFlight = new Set<Promise<unknown>>();
+  let first = true;
+  for (;;) {
+    while (inFlight.size >= PRINTS_AT_ONCE) await Promise.race(inFlight);
+    const job = await say<PrintJob | 'wait' | 'end'>({ type: 'par-print-next', first }).then((j) => { first = false; return j; }, () => 'wait' as const);
+    if (job === 'end') return;
+    if (job === 'wait') { await sleep(1000); continue; }
+    const t: Timings = {};
+    // A lost report would leave the job "printing" for ever: reload, and the fresh page's first request puts it back in the queue.
+    const report = (o: Omit<PrintOutcome, 't'>) => tries(() => say({ type: 'par-print-done', row: job.row, outcome: { ...o, t } })).catch(() => location.reload());
+    const t0 = Date.now();
+    const retry = async (error: string, verify: string) => {
+      if (Date.now() - t0 < 5000) await sleep(3000); // an instant failure must not use up all tries at once
+      await report({ error, verify });
+    };
+    let out: { verify: string; match?: GridRow };
+    try {
+      out = await verifyRow((f) => tries(() => searchCoc(job.want.polno, f)), job.want, sleep);
+    } catch (e) {
+      out = { verify: `error: ${(e as Error).message}` };
+    }
+    t.search = Date.now() - t0;
+    if (!out.match) {
+      if (out.verify === 'not found' || out.verify.startsWith('error: ')) await retry(`COC Module search: ${out.verify.replace(/^error: /, '')}`, out.verify);
+      else await report({ verify: out.verify, print: 'skipped' }); // the site answered: a mismatch is not printed
+      continue;
+    }
+    try {
+      const { finish } = await startPrint({ print: job.print, folder: job.folder, posts: 1, postMs: job.replyMs }, out.match, job.want.cocNo, t);
+      const done = finish.then((file) => report({ verify: out.verify, print: 'saved', file }), (e: Error) => retry(e.message, out.verify));
+      inFlight.add(done);
+      void done.finally(() => inFlight.delete(done));
+    } catch (e) {
+      await retry((e as Error).message, out.verify);
+    }
+  }
 }
 
 export async function advance(): Promise<void> {
@@ -344,7 +387,7 @@ export async function advance(): Promise<void> {
       const cells = [...(rows[0]?.querySelectorAll('td') ?? [])].map((c) => c.textContent?.trim() ?? '');
       if (rows.length !== 1 || !cells[8]) return fail(s, 'Authentication was not saved: the vehicle row shows no Auth No. Not posted.');
       s.rows[s.i].risk.authNo = cells[8]; // the verify phase searches W/ Auth and compares this
-      Object.assign(s.results[s.results.length - 1], { cocNo: cells[7], note: 'authenticated' });
+      Object.assign(s.results[s.results.length - 1], { cocNo: cells[7], authNo: cells[8], note: 'authenticated' });
       lap(s, 'auth');
       saveState(s);
       return postOrNext(s);

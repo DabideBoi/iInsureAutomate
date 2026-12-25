@@ -1,4 +1,5 @@
-import { advance } from './steps';
+import { COC_MODULE } from '../../src/selectors';
+import { advance, printerLoop } from './steps';
 import { mountModal } from './modal';
 import { loadState, newRun, saveState } from './state';
 import type { ParChunk, ParMsg } from './parallel';
@@ -11,15 +12,19 @@ async function claim() {
   if (c?.id) saveState(newRun(c.rows, c.post, c.print, { par: c.id, rowNos: c.rowNos, printFolder: c.printFolder, tabs: c.tabs }));
 }
 
-// The COC the page opens in a new tab (/iWrite/printCoc) gets a copy of sessionStorage: it must never resume the run.
-// Landing page right after login: its handover link can make extra iWrite sessions for ~30 s (parallel tabs, phase 5).
-if (location.pathname === '/iWrite/main' && /[?&]authKey=/.test(location.search)) {
-  void chrome.runtime.sendMessage<ParMsg>({ type: 'sess-handover', url: location.href }).catch(() => {});
-}
+// Content scripts run in every frame (manifest all_frames) because the hidden printer is an iframe of the extension's own
+// offscreen page. Any other iframe is left alone: only a tab's top page may show the window or resume a run.
+if (window.top !== window) {
+  if (location.ancestorOrigins[0] === new URL(chrome.runtime.getURL('')).origin && location.pathname === COC_MODULE.url) void printerLoop();
+} else {
+  // "Is this tab's page alive?" (background.ts revive): a page that never loaded has no content script and cannot answer.
+  chrome.runtime.onMessage.addListener((m, _sender, send) => { if (m?.type === 'ping') send(true); });
 
-if (location.pathname !== '/iWrite/printCoc') {
-  void claim().then(() => {
-    mountModal(); // after the claim, so a worker tab opens on its progress view
-    return advance(); // resumes a run after a full-page post-back; does nothing when no run is active
-  });
+  // The COC the page opens in a new tab (/iWrite/printCoc) gets a copy of sessionStorage: it must never resume the run.
+  if (location.pathname !== '/iWrite/printCoc') {
+    void claim().then(() => {
+      mountModal(); // after the claim, so a worker tab opens on its progress view
+      return advance(); // resumes a run after a full-page post-back; does nothing when no run is active
+    });
+  }
 }

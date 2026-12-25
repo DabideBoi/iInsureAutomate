@@ -242,7 +242,7 @@ nothing visible in COC Module, discovery 2026-12-09). The 60 s watchdog is not u
 every row. An unexpected path stops the run. `content.ts` does nothing on `/iWrite/printCoc`.
 
 **Since 0.3.0:** a tab keeps up to 3 prints in flight (the next row is searched once the previous POST is out); page-hook
-POSTs a failed print up to 3 times (30 s each); a failed posting row is recorded and skipped (3 in a row stop the run).
+POSTs a failed print up to 3 times (15 s each since 0.4.1); a failed posting row is recorded and skipped (3 in a row stop the run).
 
 **Print path (Approach B).** The print POST returns the PDF only to that request: a GET of the tab URL returns Chrome's PDF-viewer
 HTML (Approach A failed 2026-12-09). So: content script sets `<html data-coc-print-arm="<per-print token>">` (echoed in the reply; replies with another token are ignored), clicks the dialog's Submit (with
@@ -261,3 +261,14 @@ Without the arm (a user's own print) the page behaves as before. File name `COC_
 this session; the mocked variant passes); Edge; Chrome with a user-set "Ask where to save" (should be bypassed by
 `saveAs:false`); policies with several vehicles (out of scope); MV3 worker eviction during very long runs (each save is one
 message, so the worker is woken by it).
+
+## 14. Hidden printer (0.4.0; design and plan: `docs/PLAN_PRINTER.md` at the repo root)
+Only for runs with 2+ tabs, Post and Verify-and-print on, and a spare iWrite session (else each tab prints its own rows, section 13).
+
+- **Page:** `background.ts` opens `printer.html` as an offscreen document (permission `offscreen`): no tab, window or taskbar entry. It holds a
+  sandboxed iframe on `/iWrite/generateCsv`. Content scripts run with `all_frames`; `content.ts` runs `printerLoop()` only in that iframe and
+  does nothing in any other frame. Two session rules on tab id -1 give the iframe its own `JSESSIONID`; the worker's own requests are excluded.
+- **Queue:** `ParRun.printer.jobs` in `storage.session`, changed only by the background's serialized handlers (`takePrint`, `endPrint`, `requeue`
+  in `parallel.ts`). Failed jobs come first, then the lowest row number. Five at once (`PRINTS_AT_ONCE`), one POST per turn (10 s on the first two, then 20 s), 8 turns.
+- **End of run:** `settle()` waits for the printer. No message from it for 60 s: opened again; 3 times without a saved print: given up, the
+  remaining rows are `failed: …`. Stop: prints already sent finish, no new ones start.

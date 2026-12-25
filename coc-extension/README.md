@@ -37,11 +37,13 @@ If the tab is closed or reloaded mid-run, the next page shows *Interrupted* and 
 
 With 2 or more rows, the **Tabs** field (1–5, default 1) runs the rows in that many tabs at the same time.
 Rows are dealt out in turn (row 1 → tab 1, row 2 → tab 2, …); the tab where you clicked Run shows the combined
-progress and one **Stop all** button. Each tab posts its rows, then verifies and prints them into the run's single
+progress and one **Stop all** button. The tabs only post. A **hidden printer** (nothing to see or click) verifies and
+prints each COC as soon as it is posted; its progress is the "Printer" line. A failed print is tried again on the next free
+print slot, up to 8 times. If the login has no spare session for it, each tab prints its own rows. All files go into the run's single
 `BulkPrinting_…` folder. At the end the first tab shows all results in Excel row order and one CSV.
 
-- **Log in right before a multi-tab run.** At login the extension opens up to 4 extra iWrite sessions (one per extra
-  tab: tabs sharing one session can save into each other's policy). If they have expired, Run says so: log out, log in
+- **Log in right before a multi-tab run.** At login the extension opens up to 5 extra iWrite sessions (one per extra
+  tab, one for the hidden printer: tabs sharing one session can save into each other's policy). If they have expired, Run says so: log out, log in
   again, start the run.
 - Keep every tab open; do not click on their pages. A tab that stops on an error stops only its own rows.
 - The average time per step (header, risk, auth, post, search, dialog, pdf, save) is shown at the end and is in the CSV.

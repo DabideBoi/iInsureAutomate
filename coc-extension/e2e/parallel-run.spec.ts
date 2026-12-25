@@ -54,7 +54,7 @@ test(`${ROWS} rows in ${TABS} tabs, no Post: every policy gets its own car`, asy
   lead.on('dialog', (d) => d.accept()); // Run confirm
   await lead.goto(handover);
   const sw = ctx.serviceWorkers()[0] ?? (await ctx.waitForEvent('serviceworker'));
-  await expect.poll(() => sw.evaluate(async () => ((await chrome.storage.session.get('coc-sessions'))['coc-sessions'] as { ids: string[] } | undefined)?.ids.length ?? 0), { timeout: 20_000 }).toBe(TABS - 1);
+  await expect.poll(() => sw.evaluate(async () => ((await chrome.storage.session.get('coc-sessions'))['coc-sessions'] as { ids: string[] } | undefined)?.ids.length ?? 0), { timeout: 20_000 }).toBeGreaterThanOrEqual(TABS - 1);
 
   // Force the crossover order that broke one shared session (sessions-proof.spec.ts): every tab's FIRST Next is held until
   // all tabs have clicked Next, then released one by one, each after the previous one was answered.

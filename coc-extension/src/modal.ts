@@ -2,7 +2,7 @@ import { readPolicies, type PolicyRow, type RowError } from './excel';
 import { advance } from './steps';
 import { avgTimings, clearState, fmtDuration, loadState, newRun, rowOf, saveState, toCsv } from './state';
 import { $ } from './dom';
-import { MAX_TABS, type ParChunk, type ParRun } from './parallel';
+import { MAX_TABS, postedRows, withPrints, type ParChunk, type ParRun } from './parallel';
 import { HEADER } from '../../src/selectors';
 
 const CSS = `
@@ -102,7 +102,12 @@ export function mountModal() {
       : '';
 
   function parView(run: ParRun) {
-    const res = run.tabs.flatMap((t) => t.progress?.results ?? []).sort((a, b) => a.row - b.row);
+    const res = withPrints(run, run.tabs.flatMap((t) => t.progress?.results ?? []).sort((a, b) => a.row - b.row));
+    const jobs = Object.values(run.printer?.jobs ?? {});
+    const count = (f: (j: (typeof jobs)[number]) => boolean) => jobs.filter(f).length;
+    const retrying = count((j) => j.state === 'retry' || (j.state === 'printing' && j.tries > 1));
+    const failed = count((j) => j.state === 'done' && !!j.print?.startsWith('failed'));
+    const printer = !run.printer ? '' : `<tr><td>Printer</td><td>printed ${count((j) => j.print === 'saved')} of ${postedRows(run).length} posted</td><td>${retrying ? `retrying ${retrying}` : ''}</td><td></td><td class="err">${esc(run.printer.gaveUp ?? (failed ? `${failed} failed` : ''))}</td></tr>`;
     const state = (p: ParRun['tabs'][number]['progress']) => !p ? 'Starting…'
       : p.status === 'running' ? (p.step.startsWith('coc-') ? `verify/print ${Math.min((p.v ?? 0) + 1, p.results.length)} of ${p.results.length}` : `row ${p.i + 1} of ${p.n}`)
       : p.status === 'done' ? 'Finished' : p.status === 'stopped' ? 'Stopped' : 'Error';
@@ -111,7 +116,8 @@ export function mountModal() {
       <p>Keep all tabs open and do not click anything on their pages.</p>
       <table><tr><th>Tab</th><th>Progress</th><th>Step</th><th>Policy</th><th>Error</th></tr>${run.tabs
         .map((t) => `<tr><td>Tab ${t.k + 1}</td><td>${state(t.progress)}</td><td>${esc(t.progress?.step)}</td><td>${esc(t.progress?.polno)}</td><td class="err">${esc(t.progress?.error)}</td></tr>`)
-        .join('')}</table>
+        .join('')}${printer}</table>
+      ${run.post && run.print.enabled && !run.printer ? '<p>Each tab prints its own COCs after posting: this login had no spare session for the hidden printer.</p>' : ''}
       ${resultsTable(res)}
       <div class="row">${run.stop ? '<p>Stopping all tabs after their current step…</p>' : '<button class="danger" id="stopall">Stop all tabs after this step</button>'}</div>`;
   }
@@ -201,7 +207,6 @@ export function mountModal() {
           btn.disabled = false;
           return alert(`Cannot start the parallel run: ${chunk?.error ?? 'no reply from the extension'}`);
         }
-        // print stays with the background for the merged verify phase; the lead's own chunk never prints
         saveState(newRun(chunk.rows, chunk.post, chunk.print, { par: chunk.id, rowNos: chunk.rowNos, printFolder: chunk.printFolder, tabs: chunk.tabs }));
       }
       lastDraw = '';

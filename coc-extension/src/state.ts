@@ -15,10 +15,11 @@ export interface Result {
   row: number; // 1-based Excel row (rowNos in a parallel chunk)
   polno: string;
   cocNo: string;
+  authNo?: string; // set when the run authenticated this row: the hidden printer searches and compares by it
   status: 'added' | 'posted' | 'failed';
   note: string;
   verify?: string; // 'verified' | 'mismatch: …' | 'found under …' | 'not found' | 'error: …' | 'skipped – not posted'
-  print?: 'printing' | 'saved' | `failed: ${string}` | 'skipped';
+  print?: 'printing' | 'saved' | `retry ${string}` | `failed: ${string}` | 'skipped';
   file?: string; // folder/fileName as saved
   t?: Timings;
 }

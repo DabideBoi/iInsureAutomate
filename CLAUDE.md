@@ -15,6 +15,9 @@ the dialog and Cancel. Never click Cancel COC, Spoil COC or Upload Authenticatio
 **Parallel mode (approved 2026-12-18):** up to 5 tabs per Run. Plan: `docs/PLAN_PARALLEL.md`; contract:
 `coc-extension/src/parallel.ts`. **Not safe on one shared login** (tabs cross over): per-tab sessions (plan phase 5) first.
 
+**Hidden printer (approved 2026-12-25):** in parallel runs an invisible page prints each COC once it is posted; failed prints are
+retried. Plan: `docs/PLAN_PRINTER.md`.
+
 ## Project summary
 
 Automate **posting a COC (Certificate of Cover) policy** in Standard Insurance's **iWrite**

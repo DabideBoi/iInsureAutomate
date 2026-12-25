@@ -336,3 +336,106 @@ Append after every phase: date, phase, what was done, files changed, verificatio
   the page's first 200 characters in the note, and a failure after Next says a policy may have been saved.
 - Tests: unit 29; live read-only extension.spec (skip/stop, interrupted, Post Code); mocked print specs; coc-module,
   background, modal-print: all pass. Zip 0.3.1.
+
+## 2026-12-24 — 0.3.2: hidden tabs no longer freeze or hang (Dabs: "some tabs won't load properly, modals not showing up")
+- **Root cause of the stuck dialogs, from the 3 `auth-dialog-stuck-*.html` captures (0.3.1):** the result dialog was frozen mid-fade
+  (opacity 0.995 / 0.005) with its overlay already gone. iWrite's dialogs fade with jQuery timers; Chrome cuts a hidden tab's timers to
+  ~1/s, and to ~1/min once one page has been hidden for a while (= when the authentication service is slow). Our waits (45 s) then ran out.
+  Corrects the 0.3.0/0.3.1 notes: OK was never lost, it had already closed the dialog.
+- Fixes:
+  1. `waitFor` sends `coc-tick` on every poll; page-hook calls `jQuery.fx.tick()`. NOT `jQuery.fx.off`: the site binds `dialogclose`
+     after `close()`, so an instant close would lose the Auth No.
+  2. After OK, wait for the overlay to go (immediate), not for the fade. The repeated OK / title-bar X clicks are removed.
+  3. Session making after login (up to 25 s) no longer blocks the background's message chain: every iWrite page waited for it before
+     showing the extension's button/window. A Run clicked during it still waits for the sessions.
+  4. A worker tab whose page never loaded used to hang the run forever. The lead's poll now pings the tabs; after 60 s of silence the
+     background opens the header page (or COC Module) there, the row is recorded as failed and the tab goes on. Nothing is re-clicked.
+     A row that fails after Post was clicked now says "check in iWrite whether it is posted" (it used to say "not posted").
+  5. Tabs are not discarded by the browser's memory saver (`autoDiscardable: false`); a restarted service worker cannot fail a wait.
+  6. Header: branch, product and province lookups run together (live, read-only: same lists 5 of 5, ~330 ms).
+- Ruled out by measurement: 5 prints in flight (12 s each) do not slow the other tabs (6 connections per host). Print budget unchanged.
+- New `e2e/hidden-tabs.spec.ts` + `mock-iwrite.ts` + `hidden-chrome.ts`: whole parallel run with Post, authentication and print against a
+  local mock in really hidden tabs (raw CDP: Playwright forces pages visible). iWrite's address is remapped, nothing real is touched;
+  only its static jQuery files are fetched. Needs Xvfb. ~6 min. Two of the three tests were run on the old code: both fail there.
+- Mock, before → after: hidden-tab authentication 4.6–8.5 s → 2.0 s (= visible tab); with a 65 s service 101.8 s → 66.1 s; button after
+  login 15 s → 0.2 s; header 1.14 s → 0.84 s.
+- Tests: unit 29; hidden-tabs 3; live read-only extension.spec (3), coc-module; mocked prints, background, modal-print pass. Not run: `upload`
+  (saves policies), a real Post/auth/print run, Edge. Check on the next real run: `t_auth` should be equal in all tabs (~4 s).
+- **Clean up by hand:** 100471571, 100471573, 100471581 (from the captures: authenticated, not posted).
+- Zip packed as 0.3.2.
+
+## 2026-12-25 — 0.4.0: hidden printer for parallel runs + recover (approved by Dabs; design and plan `docs/PLAN_PRINTER.md`)
+- Why: 100 rows / 5 tabs took ~11 min. 2026-12-24 12:35 PM batch, from the PDFs' save times: first PDF ~4 min in, last at ~12 min, one PDF every
+  3–6 s with 5 tabs printing (the server seems to handle 1–2 at a time). 5 COC numbers in its range have no PDF: …8773, 8776, 8792, 8796, 8856.
+- Built: the tabs only post; an offscreen document (no tab, window or taskbar entry) holds COC Module and verifies + prints each posted policy,
+  2 at once. A failed print or search takes the next free slot, 5 tries. Own iWrite session (login now makes 5 extra); none spare → each tab
+  prints its own rows as before. Dead page → reopened after 60 s, given up after 3 reopenings without a saved print. 1-tab runs unchanged.
+- Tests: unit 32. Mock (`hidden-tabs.spec`, really hidden tabs): 8 pass (overlap, ≤ 2 at once, recovery, dead page, Stop, no spare session).
+  Live read-only over Cato: `sessions-login.spec` 5 of 5 extra sessions, COC Module works inside the hidden page (search 0.2 s; the job had
+  a wrong COC No on purpose, so nothing was printed). Older mocked print specs pass.
+- Test fixes: `hidden-chrome.ts` picks our service worker by name (Chromium's built-in extensions have a background.js too); the mock loads
+  jQuery before its first page and falls back to the public CDN off the office network.
+- Not proven: a real print from the hidden page, whether printing slows posting, the real pace with 2 at once, Edge. All need a real run.
+- Zip packed as 0.4.0.
+- Next: Dabs approves a small real run (Post + print, 2+ tabs); compare t_auth/t_post with earlier runs and check t_pdf.
+
+## 2026-12-25 (later) — 0.4.0 real timing test: 3 tabs + hidden printer vs 1 tab (Dabs asked for it; Post + print, over Cato)
+- `e2e/bench-live.spec.ts` (gated `BENCH_E2E=true`; Chromium, really hidden tabs), 10 rows per run, 5 runs each, alternating.
+  Results: `coc-extension/testing-results/bench-2026-12-25/` (gitignored).
+- 1 tab: 161.1, 153.6, 176.5, 168.1, 148.0 s → mean **161.5 s**. 3 tabs: 92.5, 80.6, 116.0, 67.3, 46.8 s → mean **80.7 s** (half).
+- All 100 posted, verified and printed; every PDF's text holds its own COC number. Policies **100471778–100471877** (SAMPLE TEST n, branch AL).
+- First real prints from the hidden page: work. Printing while posting did not visibly slow posting (auth 3.3 vs 3.1 s, post 2.5 vs 2.4 s).
+- **Hung prints:** 19 of 100 needed more than one request (36 s = one 30 s timeout, 66 s = two); the others took ~6 s. It happens with 1 tab
+  too (11 of 50, vs 8 of 50), and explains most of the spread between the 3-tab runs. Idea, not approved: a shorter timeout (e.g. 15 s).
+- Not measured: 5 tabs / 100 rows on 0.4.0, the old version with 3 tabs (so the printer's own share of the gain is unknown), Edge.
+
+## 2026-12-25 (later) — same timing test with 5 tabs (Dabs asked for it; 0.4.0, 10 rows, 5 runs, Post + print)
+- 5 tabs: 131.5, 117.0, 104.4, 78.5, 109.4 s → mean **108.2 s** (1 tab 161.5, 3 tabs 80.7). All 50 posted, verified, printed, right PDFs.
+  Policies **100471878–100471927**. Ranges of 3 and 5 tabs overlap; 5 runs each cannot prove 3 is faster, but 5 is not faster.
+- Posting ends after ~21 s with 5 tabs (~39 s with 3, ~96 s with 1): the rest is waiting for prints. Unanswered print requests: 16 in the 5-tab runs,
+  9 in the 3-tab runs, 14 in the 1-tab runs (39 for 150 prints), 30 s lost each.
+- **Correction:** the 8–9 min estimate for 100 policies is too low. A print holds one of the 2 slots ~15 s on average → ~12–13 min for 100 at
+  this rate, i.e. no better than the ~11 min of 0.3.2. With a 15 s timeout: ~9–10 min. Extrapolated, not measured.
+- **Short logins:** 4 of 12 logins that needed 5 extra sessions got fewer (3, 3, 4, 0). With 4 a 5-tab run falls back to per-tab printing; with
+  fewer it refuses to start. Cause not looked into. All five 3-tab logins (need 3) were fine.
+- Next: Dabs decides on the 15 s timeout, then on looking into the short logins, before a 100-row run.
+
+## 2026-12-25 (later) — 0.4.1: print wait 30 s → 15 s (approved by Dabs)
+- `PRINT_REPLY_MS` in `parallel.ts`, used by page-hook (per request) and `startPrint`. Applies to the hidden printer and to per-tab / 1-tab printing;
+  the number of tries is unchanged (5 and 3). Mock: an unanswered request is dropped after 15 s and the COC then prints; all 9 print tests pass; unit 32.
+- Zip packed as 0.4.1. No real run on it yet.
+- Next: Dabs approves a repeat of the 5-tab timing test (50 real policies), compare with the 108.2 s mean of 0.4.0. Short logins still open.
+
+## 2026-12-25 (later) — 0.4.2: why some logins gave too few sessions (Dabs: "why is the 5 tab not working now?")
+- **Cause (proven, 5 of 5, read-only):** iWrite's handover link is refused from the moment the server's clock reaches the next minute: link made at
+  :06 lived 54 s, at :26 34 s, :41 19 s, :51 9 s, :56 4 s. Corrects "expires between 30 s and 60 s" and "session creation is flaky" (2026-12-22).
+  The extension made its sessions one by one after the page had loaded, so a login near the end of a minute got too few. Not new in 0.4: 0.3.x
+  has the same rule (a 5-tab run needs 4 extra sessions; the printer's 5th is optional).
+- Fix: `src/handover.ts` at document_start on `/iWrite/main`; `makeSessions` asks for all 5 at once. The Run error now names the cause.
+- Live, read-only: link opened at :32, :55, :57, :58 → 5 sessions in 0.7–0.8 s each; at :59.7 → 2. 
+- Zip packed as 0.4.2.
+
+## 2026-12-25 (later) — 0.4.2 real 5-tab timing test (approved by Dabs; 10 rows, 5 runs, Post + print)
+- 74.9, 47.3, 45.8, 85.5, 55.3 s → mean **61.8 s** (0.4.0: 5 tabs 108.2, 3 tabs 80.7, 1 tab 161.5). All 50 posted, verified, printed, right PDFs.
+  Policies **100471928–100471977**. Results: `coc-extension/testing-results/bench-2026-12-25-v042/`. No short login in 5.
+- Unanswered print requests: 6 (16 in the 0.4.0 5-tab runs), so part of the gain is luck and part is the 15 s wait. Answered prints: under 10 s, so the
+  15 s wait cut off no print that would have come in the times seen so far.
+- Projection for 100 rows in 5 tabs: ~7–9 min (hang rate of today's 200 prints: ~1 in 4–5). Not measured.
+- Next: a 100-row run by Dabs; Edge.
+
+## 2026-12-25 (later) — 0.4.2 real 100-row run, 5 tabs (approved by Dabs; Post + print, over Cato, Chromium)
+- **482.6 s = 8 min 3 s** (0.3.2 on 2026-12-24: ~11–12 min). 100 posted, 100 verified, 100 printed, each PDF holds its own COC number, no failed row.
+  Policies **100471978–100472077**. Results: `coc-extension/testing-results/bench-100-2026-12-25/`.
+- 13 COCs needed a retry (15 s each time); the hidden printer recovered all of them. The rest took ~6 s, also while all 5 tabs were posting.
+- Posting ends after ~3.5 min; the other half is the printer catching up at 2 at once. Idea, not approved: 3 at once.
+
+## 2026-12-25 (later) — 0.4.3 / 0.4.4: how many prints at once (Dabs: "try 3, then 4 then 5, find and optimize")
+- Method: `e2e/print-pace.spec.ts` (gated `PACE_E2E=true`) reprints today's posted TEST policies through the hidden printer: no new posts. 2 x 40 per setting,
+  mirrored order. Raw: `coc-extension/testing-results/print-pace-2026-12-25*.jsonl`.
+- Seconds per print at 2 / 3 / 4 / 5 at once: 6.4 / 4.4 / 3.3 / 2.5; median answer ~6 s in every setting; unanswered requests 25 / 25 / 21 / 18 %.
+  **Corrects "the server handles 1–2 at a time":** the unanswered requests were the brake, not a queue. Not tried above 5 (15 overloaded it, 0.3.0).
+- 0.4.3: `PRINTS_AT_ONCE` 5, 8 tries (with 5 tries, 2 of the 320 reprints were never saved). Real run, 50 rows / 5 tabs, Post + print: **178.8 s**
+  (3.6 s per policy; the 100-row run on 0.4.2: 4.8), all 50 right, posting not slowed (auth 3.4 s, post 2.4 s). Policies **100472078–100472127**.
+- 0.4.4: hidden printer waits 10 s on tries 1–2, then 20 s (348 of 350 answers came within 10 s); no 3 s pause after a timeout. 4 x 40 reprints: 160 of 160
+  saved, 2.55 s per print with 24 % unanswered; with 8–11 unanswered 82–94 s per 40, against 100–103 s before. No Post run on 0.4.4 yet.
+- **About 1 print request in 4–5 is never answered, whatever the load:** a server-side fault worth reporting to whoever runs the print service.
